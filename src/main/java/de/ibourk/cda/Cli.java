@@ -34,9 +34,9 @@ public final class Cli {
     private static final String USAGE =
             "usage:\n"
                     + "  cda-audit audit <file-or-folder>... [--json <file>] [--sarif <file>] "
-                    + "[--markdown <file>] [--fail-on error|warning]\n"
+                    + "[--markdown <file>] [--html <file>] [--fail-on error|warning]\n"
                     + "  cda-audit map <cda.xml> --out <bundle.json> [--loss-report <loss.json>] "
-                    + "[--loss-markdown <loss.md>]";
+                    + "[--loss-markdown <loss.md>] [--loss-html <loss.html>]";
 
     private Cli() {
     }
@@ -68,6 +68,7 @@ public final class Cli {
         Path jsonOut = null;
         Path sarifOut = null;
         Path markdownOut = null;
+        Path htmlOut = null;
         Severity failOn = Severity.ERROR;
 
         for (int i = 1; i < args.length; i++) {
@@ -94,6 +95,12 @@ public final class Cli {
                         return usage(err, "--markdown needs a file path");
                     }
                     markdownOut = Path.of(args[i]);
+                }
+                case "--html" -> {
+                    if (++i == args.length) {
+                        return usage(err, "--html needs a file path");
+                    }
+                    htmlOut = Path.of(args[i]);
                 }
                 case "--fail-on" -> {
                     if (++i == args.length) {
@@ -154,6 +161,9 @@ public final class Cli {
         if (markdownOut != null && !writeReport(markdownOut, MarkdownReport.render(reports, failOn), err)) {
             return EXIT_USAGE_OR_IO;
         }
+        if (htmlOut != null && !writeReport(htmlOut, HtmlReport.render(reports, failOn), err)) {
+            return EXIT_USAGE_OR_IO;
+        }
 
         return failedCount == 0 ? EXIT_CLEAN : EXIT_FINDINGS;
     }
@@ -163,6 +173,7 @@ public final class Cli {
         Path bundleOut = null;
         Path lossJsonOut = null;
         Path lossMdOut = null;
+        Path lossHtmlOut = null;
 
         for (int i = 1; i < args.length; i++) {
             String arg = args[i];
@@ -188,6 +199,12 @@ public final class Cli {
                         return usage(err, "--loss-markdown needs a file path");
                     }
                     lossMdOut = Path.of(args[i]);
+                }
+                case "--loss-html" -> {
+                    if (++i == args.length) {
+                        return usage(err, "--loss-html needs a file path");
+                    }
+                    lossHtmlOut = Path.of(args[i]);
                 }
                 default -> {
                     if (arg.startsWith("-")) {
@@ -233,6 +250,9 @@ public final class Cli {
             return EXIT_USAGE_OR_IO;
         }
         if (lossMdOut != null && !writeReport(lossMdOut, loss.toMarkdown(), err)) {
+            return EXIT_USAGE_OR_IO;
+        }
+        if (lossHtmlOut != null && !writeReport(lossHtmlOut, loss.toHtml(), err)) {
             return EXIT_USAGE_OR_IO;
         }
 

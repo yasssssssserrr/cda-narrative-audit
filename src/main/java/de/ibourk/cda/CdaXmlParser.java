@@ -93,8 +93,11 @@ public final class CdaXmlParser {
 
     private ParsedDocument readDocument(XMLStreamReader reader) throws XMLStreamException, CdaParseException {
         String documentId = null;
+        String languageCode = null;
         var idDefinitions = new ArrayList<ParsedDocument.IdDefinition>();
+        var narrativeTextById = new HashMap<String, String>();
         var entryReferences = new ArrayList<ParsedDocument.EntryReference>();
+        var codedNarrativeLinks = new ArrayList<ParsedDocument.CodedNarrativeLink>();
         var codedElements = new ArrayList<ParsedDocument.CodedElement>();
         var entryStatements = new ArrayList<ParsedDocument.EntryStatement>();
         var sections = new ArrayList<ParsedDocument.SectionInfo>();
@@ -102,6 +105,7 @@ public final class CdaXmlParser {
         Deque<ElementFrame> elementStack = new ArrayDeque<>();
         Deque<SectionFrame> sectionStack = new ArrayDeque<>();
         Deque<StatementFrame> statementStack = new ArrayDeque<>();
+        Deque<NarrativeIdCapture> narrativeCaptureStack = new ArrayDeque<>();
 
         boolean sawRoot = false;
         int entryDepth = 0;
@@ -140,12 +144,18 @@ public final class CdaXmlParser {
                     boolean startedEntry = false;
                     boolean startedStatement = false;
                     boolean startedExternalRef = false;
+                    boolean startedNarrativeIdCapture = false;
+                    String codedCode = null;
+                    String codedDisplay = null;
+                    boolean codedHasNullFlavor = false;
 
                     if (isCda) {
                         if (depth == 2 && "id".equals(localName) && documentId == null) {
                             documentId = formatDocumentId(
                                     reader.getAttributeValue(null, "root"),
                                     reader.getAttributeValue(null, "extension"));
+                        } else if (depth == 2 && "languageCode".equals(localName) && languageCode == null) {
+                            languageCode = reader.getAttributeValue(null, "code");
                         }
 
                         if ("section".equals(localName)) {
@@ -189,6 +199,21 @@ public final class CdaXmlParser {
                             if (!statementStack.isEmpty()) {
                                 statementStack.peek().hasNarrativeReference = true;
                             }
+                            // Direct originalText/reference on a coded element with @displayName -> track for drift check.
+                            if ("originalText".equals(parent.localName) && rawValue != null && rawValue.startsWith("#")
+                                    && rawValue.length() > 1 && elementStack.size() >= 2) {
+                                ElementFrame grandparent = peekSecond(elementStack);
+                                if (grandparent != null && !grandparent.codedHasNullFlavor
+                                        && isNonBlank(grandparent.codedDisplay)) {
+                                    codedNarrativeLinks.add(new ParsedDocument.CodedNarrativeLink(
+                                            grandparent.localName,
+                                            grandparent.codedCode,
+                                            grandparent.codedDisplay,
+                                            rawValue.substring(1),
+                                            xpath,
+                                            line));
+                                }
+                            }
                         }
 
                         // Coded elements: @code with @codeSystem or @codeSystemName
@@ -198,6 +223,9 @@ public final class CdaXmlParser {
                         if (isNonBlank(code) && (isNonBlank(codeSystem) || isNonBlank(codeSystemName))) {
                             boolean hasNullFlavor = hasNonBlankAttr(reader, "nullFlavor");
                             String displayName = reader.getAttributeValue(null, "displayName");
+                            codedCode = code;
+                            codedDisplay = displayName;
+                            codedHasNullFlavor = hasNullFlavor;
                             codedElements.add(new ParsedDocument.CodedElement(
                                     localName,
                                     code,
@@ -215,12 +243,17 @@ public final class CdaXmlParser {
                     // Collect ID attribute anywhere in the document (narrativeDepth already includes section/text).
                     String idAttr = reader.getAttributeValue(null, "ID");
                     if (idAttr != null && !idAttr.isEmpty()) {
-                        idDefinitions.add(new ParsedDocument.IdDefinition(idAttr, narrativeDepth > 0, xpath, line));
+                        boolean inNarrative = narrativeDepth > 0;
+                        idDefinitions.add(new ParsedDocument.IdDefinition(idAttr, inNarrative, xpath, line));
+                        if (inNarrative) {
+                            narrativeCaptureStack.push(new NarrativeIdCapture(idAttr));
+                            startedNarrativeIdCapture = true;
+                        }
                     }
 
                     elementStack.push(new ElementFrame(
                             localName, xpath, startedSection, startedNarrative, startedEntry, startedStatement,
-                            startedExternalRef));
+                            startedExternalRef, startedNarrativeIdCapture, codedCode, codedDisplay, codedHasNullFlavor));
                 }
                 case XMLStreamConstants.CHARACTERS, XMLStreamConstants.CDATA -> {
                     if (narrativeDepth > 0 && !sectionStack.isEmpty() && !sectionStack.peek().hasNonEmptyNarrative) {
@@ -228,9 +261,26 @@ public final class CdaXmlParser {
                             sectionStack.peek().hasNonEmptyNarrative = true;
                         }
                     }
+                    if (!narrativeCaptureStack.isEmpty()) {
+                        String text = reader.getText();
+                        if (text != null && !text.isEmpty()) {
+                            for (NarrativeIdCapture cap : narrativeCaptureStack) {
+                                if (cap.text.length() < 512) {
+                                    cap.text.append(text);
+                                }
+                            }
+                        }
+                    }
                 }
                 case XMLStreamConstants.END_ELEMENT -> {
                     ElementFrame frame = elementStack.pop();
+                    if (frame.startedNarrativeIdCapture) {
+                        NarrativeIdCapture cap = narrativeCaptureStack.pop();
+                        String collapsed = cap.text.toString().replaceAll("\\s+", " ").trim();
+                        if (!collapsed.isEmpty()) {
+                            narrativeTextById.putIfAbsent(cap.id, collapsed);
+                        }
+                    }
                     if (frame.startedExternalRef) {
                         externalRefDepth--;
                     }
@@ -270,8 +320,11 @@ public final class CdaXmlParser {
 
         return new ParsedDocument(
                 documentId,
+                languageCode,
                 List.copyOf(idDefinitions),
+                Map.copyOf(narrativeTextById),
                 List.copyOf(entryReferences),
+                List.copyOf(codedNarrativeLinks),
                 List.copyOf(codedElements),
                 List.copyOf(entryStatements),
                 List.copyOf(sections));
@@ -351,6 +404,24 @@ public final class CdaXmlParser {
         return raw.replaceAll("\\s+", " ").trim();
     }
 
+    private static ElementFrame peekSecond(Deque<ElementFrame> stack) {
+        var it = stack.iterator();
+        if (!it.hasNext()) {
+            return null;
+        }
+        it.next();
+        return it.hasNext() ? it.next() : null;
+    }
+
+    private static final class NarrativeIdCapture {
+        final String id;
+        final StringBuilder text = new StringBuilder();
+
+        NarrativeIdCapture(String id) {
+            this.id = id;
+        }
+    }
+
     private static final class ElementFrame {
         final String localName;
         final String xpath;
@@ -359,10 +430,15 @@ public final class CdaXmlParser {
         final boolean startedEntry;
         final boolean startedStatement;
         final boolean startedExternalRef;
+        final boolean startedNarrativeIdCapture;
+        final String codedCode;
+        final String codedDisplay;
+        final boolean codedHasNullFlavor;
         final Map<String, Integer> childCounts = new HashMap<>();
 
         ElementFrame(String localName, String xpath, boolean startedSection, boolean startedNarrative,
-                boolean startedEntry, boolean startedStatement, boolean startedExternalRef) {
+                boolean startedEntry, boolean startedStatement, boolean startedExternalRef,
+                boolean startedNarrativeIdCapture, String codedCode, String codedDisplay, boolean codedHasNullFlavor) {
             this.localName = localName;
             this.xpath = xpath;
             this.startedSection = startedSection;
@@ -370,6 +446,10 @@ public final class CdaXmlParser {
             this.startedEntry = startedEntry;
             this.startedStatement = startedStatement;
             this.startedExternalRef = startedExternalRef;
+            this.startedNarrativeIdCapture = startedNarrativeIdCapture;
+            this.codedCode = codedCode;
+            this.codedDisplay = codedDisplay;
+            this.codedHasNullFlavor = codedHasNullFlavor;
         }
     }
 

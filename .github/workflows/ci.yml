@@ -17,7 +17,22 @@ jobs:
           java-version: '17'
           cache: maven
       - run: ./mvnw -B verify
-      - name: Smoke-test packaged CLI jar
+      - name: Smoke-test packaged CLI jar (audit + map)
         run: |
-          java -jar target/cda-narrative-audit-1.0.0.jar audit samples/synthetic/clean-cda.xml samples/synthetic/elga-eimpfpass-synthetic.xml
-          java -jar target/cda-narrative-audit-1.0.0.jar map samples/corpus/hl7-ccda-r21-ccd.xml --out target/ci-bundle.json --loss-report target/ci-loss.json --loss-markdown target/ci-loss.md
+          java -jar target/cda-narrative-audit-1.0.0.jar audit samples/synthetic/clean-cda.xml samples/synthetic/elga-eimpfpass-synthetic.xml --html target/clean-audit.html --sarif target/clean-audit.sarif
+          java -jar target/cda-narrative-audit-1.0.0.jar map samples/corpus/hl7-ccda-r21-ccd.xml --out target/ccd-bundle.json --loss-report target/ccd-loss.json --loss-markdown target/ccd-loss.md --loss-html target/ccd-loss.html
+          java -jar target/cda-narrative-audit-1.0.0.jar map samples/synthetic/elga-eimpfpass-synthetic.xml --out target/elga-bundle.json --loss-report target/elga-loss.json
+      - name: Upload sample HTML, SARIF, and FHIR Bundle artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cda-audit-reports
+          path: |
+            target/clean-audit.html
+            target/clean-audit.sarif
+            target/ccd-bundle.json
+            target/ccd-loss.json
+            target/ccd-loss.md
+            target/ccd-loss.html
+            target/elga-bundle.json
+            target/site/jacoco
+          retention-days: 14

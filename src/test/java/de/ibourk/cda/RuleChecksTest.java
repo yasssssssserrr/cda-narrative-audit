@@ -334,6 +334,93 @@ class RuleChecksTest {
     }
 
     @Test
+    void n009_narrativeCodeTextMismatch_triggersAndRespectsPluralsAndLanguage() throws Exception {
+        DocumentReport mismatch = auditXml(wrapSection("""
+                          <text><content ID="p1">Essential hypertension</content></text>
+                          <entry>
+                            <observation classCode="OBS" moodCode="EVN">
+                              <code code="55607006" codeSystem="2.16.840.1.113883.6.96" displayName="Problem"/>
+                              <value xsi:type="CD" code="44054006" codeSystem="2.16.840.1.113883.6.96" displayName="Type 2 diabetes mellitus">
+                                <originalText><reference value="#p1"/></originalText>
+                              </value>
+                            </observation>
+                          </entry>
+                """));
+        assertEquals(1L, mismatch.countsByRule().get("CDA-N009"));
+        assertEquals(95, mismatch.score());
+
+        DocumentReport pluralMatch = auditXml(wrapSection("""
+                          <text><content ID="a1">Eggs</content></text>
+                          <entry>
+                            <observation classCode="OBS" moodCode="EVN">
+                              <code code="102263004" codeSystem="2.16.840.1.113883.6.96" displayName="Egg">
+                                <originalText><reference value="#a1"/></originalText>
+                              </code>
+                            </observation>
+                          </entry>
+                """));
+        assertTrue(!pluralMatch.countsByRule().containsKey("CDA-N009"));
+
+        // Non-English document (de-AT ELGA) skips English lexical overlap check.
+        String germanXml = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <ClinicalDocument xmlns="urn:hl7-org:v3">
+                  <id root="1.2.40.0.34.99"/>
+                  <languageCode code="de-AT"/>
+                  <component><structuredBody><component><section>
+                    <text><content ID="i1">FSME-Impfung</content></text>
+                    <entry>
+                      <substanceAdministration classCode="SBADM" moodCode="EVN">
+                        <consumable><manufacturedProduct><manufacturedMaterial>
+                          <code code="J07BA01" codeSystem="2.16.840.1.113883.6.73" displayName="Encephalitis, tick borne">
+                            <originalText><reference value="#i1"/></originalText>
+                          </code>
+                        </manufacturedMaterial></manufacturedProduct></consumable>
+                      </substanceAdministration>
+                    </entry>
+                  </section></component></structuredBody></component>
+                </ClinicalDocument>
+                """;
+        DocumentReport german = auditXml(germanXml);
+        assertTrue(!german.countsByRule().containsKey("CDA-N009"));
+    }
+
+    @Test
+    void t001_offlineCodeSyntaxAndCheckDigits_catchesBadCodesAndPassesValidOnes() throws Exception {
+        assertTrue(CodeSyntax.check("11450-4", CodeSyntax.OID_LOINC).isEmpty());
+        assertTrue(CodeSyntax.check("34133-9", CodeSyntax.OID_LOINC).isEmpty());
+        assertTrue(CodeSyntax.check("LA33-6", CodeSyntax.OID_LOINC).isEmpty());
+        assertTrue(CodeSyntax.check("11450-5", CodeSyntax.OID_LOINC).isPresent());
+        assertTrue(CodeSyntax.check("NOT-LOINC", CodeSyntax.OID_LOINC).isPresent());
+
+        assertTrue(CodeSyntax.check("195967001", CodeSyntax.OID_SNOMED).isEmpty());
+        assertTrue(CodeSyntax.check("59621000", CodeSyntax.OID_SNOMED).isEmpty());
+        assertTrue(CodeSyntax.check("195967002", CodeSyntax.OID_SNOMED).isPresent());
+        assertTrue(CodeSyntax.check("29308", CodeSyntax.OID_SNOMED).isPresent());
+
+        assertTrue(CodeSyntax.check("E11.9", CodeSyntax.OID_ICD10_CM).isEmpty());
+        assertTrue(CodeSyntax.check("999.9", CodeSyntax.OID_ICD10_CM).isPresent());
+        assertTrue(CodeSyntax.check("J07BA01", CodeSyntax.OID_ATC).isEmpty());
+        assertTrue(CodeSyntax.check("BADATC", CodeSyntax.OID_ATC).isPresent());
+        assertTrue(CodeSyntax.check("197361", CodeSyntax.OID_RXNORM).isEmpty());
+        assertTrue(CodeSyntax.check("RX-BAD", CodeSyntax.OID_RXNORM).isPresent());
+        assertTrue(CodeSyntax.check("88", CodeSyntax.OID_CVX).isEmpty());
+        assertTrue(CodeSyntax.check("CVX99", CodeSyntax.OID_CVX).isPresent());
+
+        DocumentReport badLoinc = auditXml(wrapSection("""
+                          <code code="11450-5" codeSystem="2.16.840.1.113883.6.1" displayName="Problem list"/>
+                          <text><content ID="p1">Asthma</content></text>
+                          <entry>
+                            <observation classCode="OBS" moodCode="EVN">
+                              <text><reference value="#p1"/></text>
+                              <code code="195967002" codeSystem="2.16.840.1.113883.6.96" displayName="Asthma"/>
+                            </observation>
+                          </entry>
+                """));
+        assertEquals(2L, badLoinc.countsByRule().get("CDA-T001"));
+    }
+
+    @Test
     void scoreFormulaClampsAtZero() {
         assertEquals(100, CdaAuditor.computeScore(0, 0));
         assertEquals(85, CdaAuditor.computeScore(1, 0));

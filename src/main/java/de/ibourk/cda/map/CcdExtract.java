@@ -73,7 +73,10 @@ public record CcdExtract(
             int entryCount,
             List<ProblemData> problems,
             List<AllergyData> allergies,
-            List<MedicationData> medications) {
+            List<MedicationData> medications,
+            List<ImmunizationData> immunizations,
+            List<ObservationData> observations,
+            List<ProcedureData> procedures) {
     }
 
     public record ProblemData(
@@ -118,6 +121,53 @@ public record CcdExtract(
             CodingData routeCode,
             String doseValue,
             String doseUnit,
+            List<String> unmappedSubElements) {
+    }
+
+    public record ImmunizationData(
+            String elementId,
+            String xpath,
+            String statusCode,
+            boolean negated,
+            CodingData vaccineCode,
+            String vaccineName,
+            String lotNumber,
+            String narrativeRef,
+            String occurrenceTime,
+            CodingData routeCode,
+            String doseValue,
+            String doseUnit,
+            List<String> unmappedSubElements) {
+    }
+
+    public record ObservationData(
+            String elementId,
+            String xpath,
+            String statusCode,
+            CodingData code,
+            String narrativeRef,
+            String effectiveTime,
+            String valueType,
+            String quantityValue,
+            String quantityUnit,
+            CodingData valueCode,
+            String valueString,
+            CodingData interpretationCode,
+            String referenceRangeText,
+            List<String> unmappedSubElements) {
+    }
+
+    public record ProcedureData(
+            String elementId,
+            String xpath,
+            String statusCode,
+            boolean negated,
+            CodingData code,
+            String narrativeRef,
+            String performedStart,
+            String performedEnd,
+            String performedPoint,
+            CodingData bodySiteCode,
             List<String> unmappedSubElements) {
     }
 }

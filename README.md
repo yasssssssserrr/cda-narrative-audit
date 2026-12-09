@@ -32,6 +32,8 @@ Full specification citations and edge cases are documented in [docs/RULES.md](do
 | [CDA-N006](docs/RULES.md#cda-n006) | `info` | Coded leaf entry statement with no narrative reference | CDA R2 §4.3.5 (`MAY`); C-CDA R2.1 (`SHOULD` on select templates) |
 | [CDA-N007](docs/RULES.md#cda-n007) | `warning` | Coded element with `@code` and `codeSystem`/`codeSystemName` missing `@displayName` (respects `@nullFlavor`) | Heuristic / C-CDA & ELGA best practice |
 | [CDA-N008](docs/RULES.md#cda-n008) | `error` | Section has `<entry>` elements but missing or empty `<text>` | CDA R2 §1.2.2, §4.3.5; C-CDA R2.1 & ELGA `1..1 text` |
+| [CDA-N009](docs/RULES.md#cda-n009) | `warning` | Coded `originalText/reference` shares zero clinical terms with `@displayName` (English/unspecified docs) | Heuristic (lexical mismatch detection) |
+| [CDA-T001](docs/RULES.md#cda-t001) | `warning` | Code violates offline syntax or check digit (LOINC Luhn, SNOMED Verhoeff, ICD-10, ATC, RxNorm, CVX) | Published terminology syntax & check-digit specs |
 | [CDA-P001](docs/RULES.md#cda-p001) | `error` | Malformed XML, disallowed DTD/XXE, file > 10 MiB, or non-CDA root | CDA R2 §4.2; OWASP XXE Prevention |
 
 ### Score formula
@@ -68,6 +70,7 @@ java -jar target/cda-narrative-audit-1.0.0.jar audit samples/synthetic \
 | `--json <file>` | Write stable JSON report (`schemaVersion: "1.0"`) |
 | `--sarif <file>` | Write SARIF 2.1.0 report for GitHub Code Scanning |
 | `--markdown <file>` | Write Markdown summary table and collapsible findings list (HTML-escaped) |
+| `--html <file>` | Write a self-contained, zero-CDN interactive HTML audit report with severity filters (HTML-escaped) |
 | `--fail-on error\|warning` | Minimum severity that triggers exit code `1` (default: `error`) |
 
 ### Exit codes
@@ -156,22 +159,22 @@ Excerpt of the JSON report (`schemaVersion: "1.0"`):
     sarif_file: cda.sarif
 ```
 
-## Mapping C-CDA CCD to FHIR R4 (`map`)
+## Mapping CDA Clinical Summaries to FHIR R4 (`map`)
 
-In addition to auditing narrative links, the CLI can map a **C-CDA R2.1 Continuity of Care Document (CCD)** into a **FHIR R4 transaction `Bundle`** (`Patient`, `Condition`, `AllergyIntolerance`, `MedicationStatement`, and `Provenance` pointing to `ClinicalDocument.id`) with deterministic RFC 4122 UUID v5 `urn:uuid` identifiers and an explicit **loss report** (`summary.lossless: false`). Details are in [docs/MAPPING.md](docs/MAPPING.md).
+In addition to auditing narrative links, the CLI maps **C-CDA R2.1 CCD** and **Austrian ELGA / CDA R2** clinical summary sections into a **FHIR R4 transaction `Bundle`** covering **7 clinical sections + Patient + Provenance** (`Patient`, `Condition`, `AllergyIntolerance`, `MedicationStatement`, `Immunization`, `Observation` [vital-signs & laboratory], `Procedure`, and `Provenance` pointing to `ClinicalDocument.id`) with deterministic RFC 4122 UUID v5 `urn:uuid` identifiers and an explicit **loss report** (`summary.lossless: false`). Details are in [docs/MAPPING.md](docs/MAPPING.md).
 
 ### Comparison with Microsoft FHIR-Converter and HL7Austria/CDA2FHIR
 
 - **[Microsoft FHIR-Converter](https://github.com/microsoft/FHIR-Converter)** uses Shopify Liquid templates on .NET (containerized REST API and v5.x CLI) with broad C-CDA, HL7v2, and JSON template libraries plus a post-processor that merges resources. It produces FHIR Bundles directly, without emitting a structured per-element loss ledger explaining which CDA sections, entries, or fields were silently dropped and why.
 - **[HL7Austria/CDA2FHIR](https://github.com/HL7Austria/CDA2FHIR)** defines FHIR Mapping Language (FML) maps compiled via MaLaC-HD into a standalone Python module (`CdaToFhirBundle.4.py`). Its branches target Austrian ELGA e-Impfpass → Austrian Patient Summary (APS) and ELGA / MyHealth@EU CDA Laboratory Report → Laboratory Result Report (LRR) document Bundles, validated against national/EU FHIR IGs.
 
-Why this small mapper is worth having alongside those projects:
+Why this mapper is worth having alongside those projects:
 
-- **Explicit loss ledger:** Every run emits a machine-readable JSON and/or Markdown loss report listing every mapped element and every unmapped header, section, `nullFlavor` entry, or sub-element with its CDA XPath and concrete skip reason. Silent data loss is surfaced instead of hidden.
+- **Explicit loss ledger:** Every run emits a machine-readable JSON, Markdown, and/or interactive HTML loss report listing every mapped element and every unmapped header, section, `nullFlavor` entry, or sub-element with its CDA XPath and concrete skip reason. Silent data loss is surfaced instead of hidden.
 - **Deterministic IDs and source provenance:** Every resource gets a repeatable `urn:uuid` derived from `ClinicalDocument.id` and the CDA element ID/XPath, and a `Provenance` resource ties all generated resources back to `ClinicalDocument.id`.
-- **Single offline JVM CLI:** Runs in the same hardened zero-network Java 17 jar as `audit` — useful as a transparent, auditable CCD→FHIR reference step before deciding whether to adopt a full template engine (`FHIR-Converter`) or national FML IG maps (`HL7Austria/CDA2FHIR`).
+- **Single offline JVM CLI:** Runs in the same hardened zero-network Java 17 jar as `audit` — useful as a transparent, auditable CDA→FHIR reference step before deciding whether to adopt a full template engine (`FHIR-Converter`) or national FML IG maps (`HL7Austria/CDA2FHIR`).
 
-It does **not** claim lossless conversion and intentionally covers only one document type (CCD) and four clinical resource types plus `Provenance`.
+It does **not** claim lossless conversion; unmapped sections (Encounters, Social History, Family History, Functional Status, Advance Directives, Treatment Plan, Payers) are always listed explicitly in the loss report.
 
 ### Run `map`
 
@@ -179,14 +182,15 @@ It does **not** claim lossless conversion and intentionally covers only one docu
 java -jar target/cda-narrative-audit-1.0.0.jar map samples/corpus/hl7-ccda-r21-ccd.xml \
   --out target/ccd-bundle.json \
   --loss-report target/ccd-loss.json \
-  --loss-markdown target/ccd-loss.md
+  --loss-markdown target/ccd-loss.md \
+  --loss-html target/ccd-loss.html
 ```
 
 Actual output on the CC0 HL7 C-CDA R2.1 CCD example:
 
 ```text
-MAPPED samples/corpus/hl7-ccda-r21-ccd.xml -> target/ccd-bundle.json ({Patient=1, AllergyIntolerance=3, MedicationStatement=2, Condition=4, Provenance=1})
-Loss report (lossy): 11 mapped item(s), 52 unmapped/dropped item(s)
+MAPPED samples/corpus/hl7-ccda-r21-ccd.xml -> target/ccd-bundle.json ({Patient=1, AllergyIntolerance=3, Immunization=5, MedicationStatement=2, Condition=4, Procedure=3, Observation=14, Provenance=1})
+Loss report (lossy): 33 mapped item(s), 82 unmapped/dropped item(s)
 ```
 
 Exit codes for `map`: `0` mapped cleanly, `1` invalid/disallowed/non-CDA input, `2` usage or I/O error.
@@ -204,17 +208,17 @@ Exit codes for `map`: `0` mapped cleanly, `1` invalid/disallowed/non-CDA input, 
 ./mvnw -B verify
 ```
 
-Runs 30 JUnit 5 tests covering every audit rule (triggering and clean cases), XXE and DTD bombs, a >10 MiB file, non-CDA inputs, CLI exit codes, SARIF 2.1.0 validation against the bundled OASIS JSON Schema (`sarif-schema-2.1.0.json`), regression checks on three CC0-1.0 public CDA documents plus synthetic ELGA/C-CDA baselines, and offline **HAPI FHIR R4 (`FhirInstanceValidator`)** validation of the mapped transaction Bundles (0 validation errors on both CC0 CCD documents and the synthetic CCD). JaCoCo enforces >= 80% line coverage in `verify` (measured: 90.6% line coverage, 69.4% branch coverage).
+Runs 35 JUnit 5 tests covering every audit rule (`CDA-N001`–`CDA-N009`, `CDA-T001`, `CDA-P001`), XXE and DTD bombs, a >10 MiB file, non-CDA inputs, a 5,000-entry multi-megabyte streaming benchmark, CLI exit codes, HTML/Markdown XSS escaping, SARIF 2.1.0 validation against the bundled OASIS JSON Schema (`sarif-schema-2.1.0.json`), regression checks on six CC0-1.0 public CDA documents plus synthetic ELGA/C-CDA baselines, and offline **HAPI FHIR R4 (`FhirInstanceValidator`)** validation of mapped transaction Bundles across all 8 resource types (0 validation errors on both CC0 CCD documents, the synthetic Austrian ELGA immunization document, and the synthetic CCD). JaCoCo enforces >= 80% line coverage in `verify` (measured: 90.8% line coverage, 70.7% branch coverage).
 
 Corpus provenance and licenses are documented in [docs/CORPUS.md](docs/CORPUS.md).
 
 ## Limits
 
 - **Not an XSD or Schematron validator:** Does not validate CDA R2 XML Schema or realm-specific Schematron rules. Use the [ONC Reference C-CDA Validator](https://site.healthit.gov/c-cda/validator) (US C-CDA) or ELGA Schematron validators (Austria) for structural and template conformance.
-- **No terminology validation:** Does not verify whether `@code` exists in LOINC, SNOMED CT, RxNorm, or ATC, or whether `@displayName` matches the official preferred term. In HAPI FHIR tests, external unbundled code systems (such as SNOMED CT and RxNorm) are treated as warnings while core FHIR R4 structures, invariants, and required ValueSets are enforced as errors.
-- **Lossy, narrow FHIR mapping scope:** `cda-audit map` maps only C-CDA R2.1 CCD `Patient`, `Condition` (Problems `11450-4`), `AllergyIntolerance` (Allergies `48765-2`), `MedicationStatement` (Medications `10160-0`), and `Provenance`. All other sections (Results, Vital Signs, Encounters, Immunizations, Procedures, etc.) and unmapped sub-elements are skipped and listed in the loss report.
-- **No clinical judgement:** Checks structural narrative-to-entry pointers only; it does not check whether the human text clinically agrees with the code (for example, whether `<content ID="p1">Asthma</content>` matches a diabetes code).
-- **Test corpus size:** Verified on three CC0-1.0 public C-CDA R2.1 documents (2,096 to 3,401 lines each) and small synthetic fixtures, including one synthetic Austrian ELGA-style document. Not tested against large production hospital archives or non-C-CDA national profiles beyond the synthetic ELGA fixture.
+- **Offline code syntax checks only, not terminology existence:** `CDA-T001` validates LOINC Luhn check digits, SNOMED CT Verhoeff check digits, and ICD-10/ATC/RxNorm/CVX formats offline, catching typos and wrong-codeSystem assignments (including four real defects in the HL7/ONC corpus). It does not query a terminology server to verify whether a well-formed code exists in a release or matches the official preferred term. In HAPI FHIR tests, unbundled external code systems produce warnings while core FHIR R4 structures, invariants, and required ValueSets are enforced as errors.
+- **Lossy FHIR mapping scope:** `cda-audit map` maps 7 clinical sections (`Problems`, `Allergies`, `Medications`, `Immunizations`, `Vital Signs`, `Results`, `Procedures`) plus `Patient` and `Provenance`. Other sections (Encounters, Social History, Family History, Functional Status, Advance Directives, Treatment Plan, Payers) and unmapped sub-elements are explicitly listed in the loss report.
+- **Lexical mismatch check is not clinical NLP:** `CDA-N009` catches obvious English narrative-to-displayName drift (such as `"Colonic polypectomy"` linked to `"Placement of stent"` in the HL7 CCD sample), skips non-English documents such as `de-AT` ELGA, and does not understand synonyms or clinical equivalence (for example `"MI"` vs `"Myocardial infarction"`).
+- **Test corpus size:** Verified on six CC0-1.0 public C-CDA R2.1 documents (CCD, Consultation Note, Discharge Summary, Progress Note, Referral Note, Summary of Care), a synthetic 5,000-entry multi-megabyte streaming benchmark, and a synthetic Austrian ELGA immunization fixture. Not tested against live hospital CDA archives.
 
 ## License
 

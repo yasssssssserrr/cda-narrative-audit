@@ -73,6 +73,26 @@ score = max(0, 100 - 15 * errors - 5 * warnings)
 - **What it checks:** A `<section>` contains one or more direct `<entry>` elements, but either has no `<text>` child or its `<text>` contains only whitespace and no `<renderMultiMedia>` element.
 - **Spec basis:** HL7 CDA R2 §1.2.2 (Human Readability) and §4.3.5 establish that a CDA document's attested clinical content must be human-readable in `section/text`, with entries representing machine-processable encodings of that narrative. C-CDA R2.1 clinical section templates and ELGA implementation guides constrain `section/text` to `1..1` (`SHALL`). Note: base CDA R2 XSD alone declares `Section.text` with `minOccurs="0"`, so a section without entries is not flagged here.
 
+## CDA-N009
+
+- **Name:** `NarrativeCodeTextMismatch`
+- **Severity:** `warning`
+- **What it checks:** On an English or unspecified-language CDA document, a coded element with a non-blank `@displayName` and a direct `<originalText><reference value="#id"/></originalText>` points to a short narrative fragment (`<= 160` characters) that shares zero clinical tokens (case-insensitive, stopword-filtered, simple plural and prefix-stem aware) with `@displayName`. Non-English documents (for example `languageCode="de-AT"` in Austrian ELGA) are skipped because local-language narratives legitimately pair with English international code display names.
+- **Spec basis:** Heuristic (not a normative CDA R2 constraint, hence `warning`). Catches obvious pointer drift such as linking a stent-placement code to a `"Colonic polypectomy"` narrative anchor without claiming full clinical NLP understanding.
+
+## CDA-T001
+
+- **Name:** `InvalidCodeSyntax`
+- **Severity:** `warning`
+- **What it checks:** Offline mathematical syntax and check-digit validation on coded elements (respecting `@nullFlavor`) for six standard healthcare code systems:
+  - **LOINC** (`2.16.840.1.113883.6.1`): `<digits>-<checkDigit>` verified with the ISO 7064 Mod 10,2 (Luhn) check digit (`LA`/`LP`/`LL` part codes allowed).
+  - **SNOMED CT** (`2.16.840.1.113883.6.96`): 6–18 digits verified with the Verhoeff check-digit algorithm.
+  - **ICD-10-CM / ICD-10-WHO / ICD-10-GM** (`2.16.840.1.113883.6.90`, `2.16.840.1.113883.6.3`, `1.2.276.0.76.5.409`): standard category/subcategory syntax.
+  - **WHO ATC** (`2.16.840.1.113883.6.73`): 7-character hierarchical ATC syntax.
+  - **RxNorm** (`2.16.840.1.113883.6.88`): numeric RxCUI syntax.
+  - **CVX** (`2.16.840.1.113883.12.292`): 1–4 digit vaccine code syntax.
+- **Spec basis:** Published identifier syntax and check-digit specifications of LOINC, SNOMED International, WHO ICD-10/ATC, NLM RxNorm, and CDC CVX. Catches cross-system mistakes (for example a LOINC code placed under the SNOMED CT OID) and typos offline without requiring a licensed terminology database; a syntactically valid code that does not exist in a release still passes.
+
 ## CDA-P001
 
 - **Name:** `InvalidCdaInput`

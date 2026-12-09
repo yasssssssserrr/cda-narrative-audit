@@ -7,9 +7,12 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 /**
  * Pure domain rule engine for CDA narrative-to-entry integrity.
@@ -21,6 +24,15 @@ public final class CdaAuditor {
 
     public static final int ERROR_PENALTY = 15;
     public static final int WARNING_PENALTY = 5;
+
+    private static final int MAX_DRIFT_NARRATIVE_CHARS = 160;
+    private static final Pattern NON_ALNUM = Pattern.compile("[^\\p{L}\\p{Nd}]+");
+    private static final Set<String> STOPWORDS = Set.of(
+            "the", "and", "for", "with", "without", "from", "into", "that", "this", "not", "nos",
+            "der", "die", "das", "und", "mit", "ohne", "von", "zur", "zum", "bei",
+            "unspecified", "finding", "disorder", "disease", "syndrome", "condition", "problem",
+            "allergy", "substance", "clinical", "history", "narrative", "oral", "tablet", "capsule",
+            "solution", "injection", "mg", "ml", "mcg", "dose", "daily");
 
     private CdaAuditor() {
     }
@@ -120,15 +132,46 @@ public final class CdaAuditor {
             }
         }
 
-        // Missing @displayName on coded elements (CDA-N007, warning), respecting @nullFlavor.
+        // Missing @displayName (CDA-N007) and offline code syntax/check-digit check (CDA-T001), respecting @nullFlavor.
         for (ParsedDocument.CodedElement coded : doc.codedElements()) {
-            if (!coded.hasNullFlavor() && (coded.displayName() == null || coded.displayName().isBlank())) {
+            if (coded.hasNullFlavor()) {
+                continue;
+            }
+            if (coded.displayName() == null || coded.displayName().isBlank()) {
                 findings.add(new Finding(
                         Rule.CDA_N007,
                         coded.xpath(),
                         coded.line(),
                         "Coded <%s code=\"%s\"> is missing @displayName".formatted(
                                 coded.elementName(), coded.code())));
+            }
+            Optional<String> syntaxProblem = CodeSyntax.check(coded.code(), coded.codeSystem());
+            if (syntaxProblem.isPresent()) {
+                findings.add(new Finding(
+                        Rule.CDA_T001,
+                        coded.xpath(),
+                        coded.line(),
+                        "<%s>: %s".formatted(coded.elementName(), syntaxProblem.get())));
+            }
+        }
+
+        // Narrative-to-code text drift on direct originalText/reference links (CDA-N009, warning).
+        // Skip non-English documents (e.g. de-AT ELGA) where local narrative legitimately pairs with English displayName.
+        if (isEnglishOrUnspecified(doc.languageCode())) {
+            for (ParsedDocument.CodedNarrativeLink link : doc.codedNarrativeLinks()) {
+                String narrativeText = doc.narrativeTextById().get(link.targetId());
+                if (narrativeText == null || narrativeText.isBlank()
+                        || narrativeText.length() > MAX_DRIFT_NARRATIVE_CHARS) {
+                    continue;
+                }
+                if (hasZeroTermOverlap(narrativeText, link.displayName())) {
+                    findings.add(new Finding(
+                            Rule.CDA_N009,
+                            link.xpath(),
+                            link.line(),
+                            "Potential narrative-to-code mismatch: narrative '#%s' (\"%s\") shares no terms with @displayName (\"%s\")"
+                                    .formatted(link.targetId(), truncate(narrativeText, 60), truncate(link.displayName(), 60))));
+                }
             }
         }
 
@@ -188,5 +231,55 @@ public final class CdaAuditor {
                 Collections.unmodifiableMap(byRule),
                 Collections.unmodifiableMap(bySeverity),
                 List.copyOf(findings));
+    }
+
+    static boolean hasZeroTermOverlap(String narrativeText, String displayName) {
+        Set<String> narrTokens = clinicalTokens(narrativeText);
+        Set<String> dispTokens = clinicalTokens(displayName);
+        if (narrTokens.isEmpty() || dispTokens.isEmpty()) {
+            return false;
+        }
+        for (String a : narrTokens) {
+            for (String b : dispTokens) {
+                if (a.equals(b) || sharesClinicalStem(a, b)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static Set<String> clinicalTokens(String text) {
+        var tokens = new HashSet<String>();
+        for (String part : NON_ALNUM.split(text.toLowerCase(Locale.ROOT))) {
+            if (part.length() >= 3 && !STOPWORDS.contains(part)) {
+                tokens.add(part);
+            }
+        }
+        return tokens;
+    }
+
+    private static boolean isEnglishOrUnspecified(String languageCode) {
+        if (languageCode == null || languageCode.isBlank()) {
+            return true;
+        }
+        String lower = languageCode.trim().toLowerCase(Locale.ROOT);
+        return lower.equals("en") || lower.startsWith("en-");
+    }
+
+    private static boolean sharesClinicalStem(String a, String b) {
+        if (a.equals(b + "s") || b.equals(a + "s") || a.equals(b + "es") || b.equals(a + "es")) {
+            return true;
+        }
+        int minLen = Math.min(a.length(), b.length());
+        if (minLen < 4) {
+            return false;
+        }
+        int prefix = Math.min(minLen, 5);
+        return a.regionMatches(0, b, 0, prefix);
+    }
+
+    private static String truncate(String s, int max) {
+        return s.length() <= max ? s : s.substring(0, max - 3) + "...";
     }
 }

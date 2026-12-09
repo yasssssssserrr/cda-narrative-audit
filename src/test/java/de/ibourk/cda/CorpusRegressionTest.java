@@ -8,7 +8,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
- * Regression tests against CC0-1.0 public CDA corpus documents and synthetic baselines.
+ * Regression tests against six verified CC0-1.0 public CDA corpus documents and synthetic baselines.
  * Expected findings are recorded in {@code docs/CORPUS.md}.
  */
 class CorpusRegressionTest {
@@ -25,13 +25,14 @@ class CorpusRegressionTest {
         DocumentReport report = auditFile("samples/corpus/hl7-ccda-r21-ccd.xml");
         assertEquals("2.16.840.1.113883.19.5.99999.1^TT988", report.documentId());
         assertEquals(8L, report.errorCount());
-        assertEquals(13L, report.warningCount());
+        assertEquals(14L, report.warningCount());
         assertEquals(68L, report.infoCount());
         assertEquals(Map.of(
                 "CDA-N001", 8L,
                 "CDA-N005", 28L,
                 "CDA-N006", 40L,
-                "CDA-N007", 13L), report.countsByRule());
+                "CDA-N007", 13L,
+                "CDA-N009", 1L), report.countsByRule());
         assertEquals(0, report.score());
     }
 
@@ -51,17 +52,47 @@ class CorpusRegressionTest {
     }
 
     @Test
-    void oncCuresSummaryOfCareHasZeroErrors() throws Exception {
-        DocumentReport report = auditFile("samples/corpus/onc-cures-summary-of-care.xml");
-        assertEquals("2.16.840.1.113883.19.5.99999.1^ds4p_2", report.documentId());
-        assertEquals(0L, report.errorCount());
-        assertEquals(23L, report.warningCount());
-        assertEquals(57L, report.infoCount());
+    void hl7CcdaR21DischargeSummaryAndProgressNoteExpectedFindings() throws Exception {
+        DocumentReport discharge = auditFile("samples/corpus/hl7-ccda-r21-discharge-summary.xml");
+        assertEquals(0L, discharge.errorCount());
+        assertEquals(Map.of(
+                "CDA-N002", 1L,
+                "CDA-N005", 4L,
+                "CDA-N006", 6L,
+                "CDA-N007", 17L,
+                "CDA-T001", 2L), discharge.countsByRule());
+
+        DocumentReport progress = auditFile("samples/corpus/hl7-ccda-r21-progress-note.xml");
+        assertEquals(5L, progress.errorCount());
+        assertEquals(Map.of(
+                "CDA-N001", 5L,
+                "CDA-N005", 22L,
+                "CDA-N006", 23L,
+                "CDA-N007", 7L), progress.countsByRule());
+    }
+
+    @Test
+    void oncCuresSamplesHaveZeroErrors() throws Exception {
+        DocumentReport toc = auditFile("samples/corpus/onc-cures-summary-of-care.xml");
+        assertEquals("2.16.840.1.113883.19.5.99999.1^ds4p_2", toc.documentId());
+        assertEquals(0L, toc.errorCount());
+        assertEquals(26L, toc.warningCount());
+        assertEquals(57L, toc.infoCount());
         assertEquals(Map.of(
                 "CDA-N005", 24L,
                 "CDA-N006", 33L,
-                "CDA-N007", 23L), report.countsByRule());
-        assertTrue(!report.failsAt(Severity.ERROR));
+                "CDA-N007", 23L,
+                "CDA-N009", 1L,
+                "CDA-T001", 2L), toc.countsByRule());
+        assertTrue(!toc.failsAt(Severity.ERROR));
+
+        DocumentReport referral = auditFile("samples/corpus/onc-cures-referral-note.xml");
+        assertEquals(0L, referral.errorCount());
+        assertEquals(Map.of(
+                "CDA-N005", 4L,
+                "CDA-N006", 9L,
+                "CDA-N007", 9L), referral.countsByRule());
+        assertTrue(!referral.failsAt(Severity.ERROR));
     }
 
     @Test

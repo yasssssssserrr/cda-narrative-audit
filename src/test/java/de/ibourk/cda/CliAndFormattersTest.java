@@ -41,11 +41,13 @@ class CliAndFormattersTest {
         Path json = tempDir.resolve("report.json");
         Path sarif = tempDir.resolve("report.sarif");
         Path md = tempDir.resolve("report.md");
+        Path html = tempDir.resolve("report.html");
 
         RunResult res = runCli("audit", "samples/synthetic/clean-cda.xml",
                 "--json", json.toString(),
                 "--sarif", sarif.toString(),
-                "--markdown", md.toString());
+                "--markdown", md.toString(),
+                "--html", html.toString());
 
         assertEquals(Cli.EXIT_CLEAN, res.code(), res.stderr());
         assertTrue(res.stdout().contains("PASS"));
@@ -58,6 +60,7 @@ class CliAndFormattersTest {
 
         assertValidSarif(Files.readString(sarif));
         assertTrue(Files.readString(md).contains("## CDA narrative audit"));
+        assertTrue(Files.readString(html).contains("CDA Narrative Audit Report"));
     }
 
     @Test
@@ -149,11 +152,50 @@ class CliAndFormattersTest {
                 """, StandardCharsets.UTF_8);
 
         Path md = tempDir.resolve("out.md");
-        RunResult res = runCli("audit", tricky.toString(), "--markdown", md.toString());
+        Path html = tempDir.resolve("out.html");
+        RunResult res = runCli("audit", tricky.toString(), "--markdown", md.toString(), "--html", html.toString());
         assertEquals(Cli.EXIT_FINDINGS, res.code());
         String content = Files.readString(md);
         assertTrue(!content.contains("<script>"));
         assertTrue(content.contains("&lt;script&gt;"));
+        String htmlContent = Files.readString(html);
+        assertTrue(!htmlContent.contains("<script>alert(1)</script>"));
+        assertTrue(htmlContent.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    }
+
+    @Test
+    void streamsLarge5MbDocumentWith5000EntriesQuickly(@TempDir Path tempDir) throws Exception {
+        Path large = tempDir.resolve("large-5000.xml");
+        try (var w = Files.newBufferedWriter(large, StandardCharsets.UTF_8)) {
+            w.write("""
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <ClinicalDocument xmlns="urn:hl7-org:v3">
+                      <id root="2.16.840.1.113883.19.5" extension="scale-5000"/>
+                      <component><structuredBody><component><section>
+                        <code code="11450-4" codeSystem="2.16.840.1.113883.6.1" displayName="Problem list"/>
+                        <text><list>
+                    """);
+            for (int i = 0; i < 5000; i++) {
+                w.write("<item><content ID=\"p" + i + "\">Asthma item " + i + " padding-text-for-realistic-size</content></item>\n");
+            }
+            w.write("</list></text>\n");
+            for (int i = 0; i < 5000; i++) {
+                w.write("<entry><observation classCode=\"OBS\" moodCode=\"EVN\">"
+                        + "<code code=\"195967001\" codeSystem=\"2.16.840.1.113883.6.96\" displayName=\"Asthma\">"
+                        + "<originalText><reference value=\"#p" + i + "\"/></originalText></code>"
+                        + "</observation></entry>\n");
+            }
+            w.write("</section></component></structuredBody></component></ClinicalDocument>\n");
+        }
+        assertTrue(Files.size(large) > 1_500_000L, "Expected multi-megabyte test document");
+
+        long startMs = System.currentTimeMillis();
+        RunResult res = runCli("audit", large.toString());
+        long elapsedMs = System.currentTimeMillis() - startMs;
+
+        assertEquals(Cli.EXIT_CLEAN, res.code(), res.stderr());
+        assertTrue(res.stdout().contains("score 100/100"));
+        assertTrue(elapsedMs < 5000, "Streaming audit took too long: " + elapsedMs + " ms");
     }
 
     @Test

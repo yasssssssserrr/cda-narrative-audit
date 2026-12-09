@@ -1,6 +1,7 @@
 package de.ibourk.cda;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Pure domain snapshot of the narrative-relevant elements extracted from one HL7 CDA document.
@@ -8,8 +9,11 @@ import java.util.List;
  */
 public record ParsedDocument(
         String documentId,
+        String languageCode,
         List<IdDefinition> idDefinitions,
+        Map<String, String> narrativeTextById,
         List<EntryReference> entryReferences,
+        List<CodedNarrativeLink> codedNarrativeLinks,
         List<CodedElement> codedElements,
         List<EntryStatement> entryStatements,
         List<SectionInfo> sections) {
@@ -20,6 +24,16 @@ public record ParsedDocument(
 
     /** A {@code reference} element inside an entry's {@code text} or {@code originalText}. */
     public record EntryReference(String rawValue, boolean hasValueAttribute, String xpath, int line) {
+    }
+
+    /** Direct {@code originalText/reference} link on a coded element with a {@code @displayName}. */
+    public record CodedNarrativeLink(
+            String elementName,
+            String code,
+            String displayName,
+            String targetId,
+            String xpath,
+            int line) {
     }
 
     /** A coded CDA element with {@code @code} and {@code @codeSystem} or {@code @codeSystemName}. */

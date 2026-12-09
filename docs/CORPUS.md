@@ -8,16 +8,18 @@ Expected findings for all files below are asserted in [`CorpusRegressionTest.jav
 
 | Local file | Source | License (verified) | Expected findings |
 |---|---|---|---|
-| `hl7-ccda-r21-ccd.xml` | [`HL7/C-CDA-Examples`](https://github.com/HL7/C-CDA-Examples/blob/master/Documents/CCD/CCD%201/CCD.XML) (`Documents/CCD/CCD 1/CCD.XML`) | **CC0-1.0 Universal** (verified from root `LICENSE`) | 8 errors (`CDA-N001`: 8), 13 warnings (`CDA-N007`: 13), 68 info (`CDA-N005`: 28, `CDA-N006`: 40); score `0/100` |
-| `hl7-ccda-r21-consultation-note.xml` | [`HL7/C-CDA-Examples`](https://github.com/HL7/C-CDA-Examples/blob/master/Documents/Consultation%20Note/Consultation_Note.xml) (`Documents/Consultation Note/Consultation_Note.xml`) | **CC0-1.0 Universal** (verified from root `LICENSE`) | 5 errors (`CDA-N001`: 5), 8 warnings (`CDA-N007`: 8), 55 info (`CDA-N005`: 22, `CDA-N006`: 33); score `0/100` |
-| `onc-cures-summary-of-care.xml` | [`onc-healthit/2015-edition-cures-update-data`](https://github.com/onc-healthit/2015-edition-cures-update-data/blob/master/Security-tags-Summary-of-Care-receive-sample1.xml) (`Security-tags-Summary-of-Care-receive-sample1.xml`) | **CC0-1.0 Universal** (verified from root `LICENSE`) | 0 errors, 23 warnings (`CDA-N007`: 23), 57 info (`CDA-N005`: 24, `CDA-N006`: 33); score `0/100` (`PASS` at `--fail-on error`) |
+| `hl7-ccda-r21-ccd.xml` | [`HL7/C-CDA-Examples`](https://github.com/HL7/C-CDA-Examples/blob/master/Documents/CCD/CCD%201/CCD.XML) (`Documents/CCD/CCD 1/CCD.XML`) | **CC0-1.0 Universal** | 8 errors (`CDA-N001`: 8), 14 warnings (`CDA-N007`: 13, `CDA-N009`: 1), 68 info (`CDA-N005`: 28, `CDA-N006`: 40); score `0/100` |
+| `hl7-ccda-r21-consultation-note.xml` | [`HL7/C-CDA-Examples`](https://github.com/HL7/C-CDA-Examples/blob/master/Documents/Consultation%20Note/Consultation_Note.xml) | **CC0-1.0 Universal** | 5 errors (`CDA-N001`: 5), 8 warnings (`CDA-N007`: 8), 55 info (`CDA-N005`: 22, `CDA-N006`: 33); score `0/100` |
+| `hl7-ccda-r21-discharge-summary.xml` | [`HL7/C-CDA-Examples`](https://github.com/HL7/C-CDA-Examples/blob/master/Documents/Discharge%20Summary/Discharge_Summary.xml) | **CC0-1.0 Universal** | 0 errors, 20 warnings (`CDA-N002`: 1, `CDA-N007`: 17, `CDA-T001`: 2), 10 info (`CDA-N005`: 4, `CDA-N006`: 6); score `0/100` (`PASS` at `--fail-on error`) |
+| `hl7-ccda-r21-progress-note.xml` | [`HL7/C-CDA-Examples`](https://github.com/HL7/C-CDA-Examples/blob/master/Documents/Progress%20Note/Progress_Note.xml) | **CC0-1.0 Universal** | 5 errors (`CDA-N001`: 5), 7 warnings (`CDA-N007`: 7), 45 info (`CDA-N005`: 22, `CDA-N006`: 23); score `0/100` |
+| `onc-cures-summary-of-care.xml` | [`onc-healthit/2015-edition-cures-update-data`](https://github.com/onc-healthit/2015-edition-cures-update-data/blob/master/Security-tags-Summary-of-Care-receive-sample1.xml) | **CC0-1.0 Universal** | 0 errors, 26 warnings (`CDA-N007`: 23, `CDA-N009`: 1, `CDA-T001`: 2), 57 info (`CDA-N005`: 24, `CDA-N006`: 33); score `0/100` (`PASS` at `--fail-on error`) |
+| `onc-cures-referral-note.xml` | [`onc-healthit/2015-edition-cures-update-data`](https://github.com/onc-healthit/2015-edition-cures-update-data/blob/master/Cures%20Update%20Receiver%20SUT%20Test%20Data/170.315_b1_ToC_Amb/170.315_b1_toc_amb_rn_r21_sample2_v11.xml) | **CC0-1.0 Universal** | 0 errors, 9 warnings (`CDA-N007`: 9), 13 info (`CDA-N005`: 4, `CDA-N006`: 9); score `55/100` (`PASS` at `--fail-on error`) |
 
-### Notable real defects found in the HL7 C-CDA R2.1 examples
+### Notable real defects detected in official HL7 and ONC examples
 
-- In `hl7-ccda-r21-ccd.xml` (lines 693, 763, 803, 855, 873), Allergy entries point to `#allergytype1`, `#allergyseverity1`, `#allergytype2`, `#reactionseverity2`, and `#allergyseverity2`, while the narrative table only defines `ID="substance1"`, `ID="reaction1"`, `ID="substance2"`, and `ID="reaction2"`.
-- In `hl7-ccda-r21-ccd.xml` (lines 1334, 1409, 1473), Immunization entries point to `#immun2`, `#immun3`, and `#immun4`, while line 1245 has a typo (`ID="immi4"`) and `#immun2`/`#immun3` are absent from the narrative table.
-- In `hl7-ccda-r21-consultation-note.xml` (lines 379, 443, 480, 526, 542), the same five Allergy `#allergytype*` / `#allergyseverity*` / `#reactionseverity*` pointers are dangling.
-- In `onc-cures-summary-of-care.xml`, ONC specifically modified the base sample to be error-free, and it produces `0` errors here (its 23 `CDA-N007` warnings come from structural codes such as `CONC`, `ASSERTION`, and `confidentialityCode` omitting `@displayName`).
+- **Broken pointers (`CDA-N001`):** `hl7-ccda-r21-ccd.xml` (lines 693, 763, 803, 855, 873, 1334, 1409, 1473) references `#allergytype1`, `#allergyseverity1`, `#allergytype2`, `#reactionseverity2`, `#allergyseverity2`, `#immun2`, `#immun3`, and `#immun4` (line 1245 defines `ID="immi4"` instead of `immun4`). `hl7-ccda-r21-consultation-note.xml` and `hl7-ccda-r21-progress-note.xml` carry the same five broken Allergy pointers.
+- **Narrative-to-code mismatch (`CDA-N009`):** `hl7-ccda-r21-ccd.xml` line 1730 links `displayName="Placement of stent"` to `#Proc1` (`"Colonic polypectomy"`); `onc-cures-summary-of-care.xml` line 1245 links `displayName="Office outpatient visit"` to `#Encounter1` (`"Fever"`).
+- **Code syntax / wrong codeSystem (`CDA-T001`):** `hl7-ccda-r21-discharge-summary.xml` puts LOINC code `54522-8` inside the SNOMED CT OID (line 1002) and placeholder `'C-CDAV2-DDN'` inside the LOINC OID (line 740); `onc-cures-summary-of-care.xml` puts invalid 5-digit code `'29308'` under the SNOMED CT OID (lines 1141, 1184).
 
 ## Austrian ELGA example documents (not copied)
 
@@ -31,7 +33,7 @@ All files in `samples/synthetic/` are original MIT-licensed synthetic fixtures w
 |---|---|---|
 | `clean-cda.xml` | Minimal clean CDA R2 document | 0 errors, 0 warnings, 0 info; score `100/100` |
 | `broken-cda.xml` | Demonstrates `CDA-N001`, `CDA-N002`, `CDA-N004`, `CDA-N005`, `CDA-N006`, `CDA-N007`, `CDA-N008` | 3 errors, 2 warnings, 3 info; score `45/100` |
-| `elga-eimpfpass-synthetic.xml` | Synthetic Austrian ELGA-style immunization CDA R2 document (German narrative, ATC code, `ID` on `<tr>`/`<td>`) | 0 errors, 0 warnings, 0 info; score `100/100` |
+| `elga-eimpfpass-synthetic.xml` | Synthetic Austrian ELGA-style immunization CDA R2 document (German narrative, ATC code `J07BA01`, `ID` on `<tr>`/`<td>`; also maps cleanly to FHIR R4 `Patient` + `Immunization` + `Provenance`) | 0 errors, 0 warnings, 0 info; score `100/100` |
 
 ## Test schema asset (`src/test/resources/`)
 

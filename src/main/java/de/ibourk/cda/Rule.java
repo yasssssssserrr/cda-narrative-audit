@@ -21,6 +21,10 @@ public enum Rule {
             "Coded element has @code and codeSystem/codeSystemName but no @displayName"),
     CDA_N008("CDA-N008", Severity.ERROR, "EmptyOrMissingSectionText",
             "Section contains entries but has missing or empty narrative text"),
+    CDA_N009("CDA-N009", Severity.WARNING, "NarrativeCodeTextMismatch",
+            "Coded element originalText reference shares no clinical terms with its @displayName"),
+    CDA_T001("CDA-T001", Severity.WARNING, "InvalidCodeSyntax",
+            "Coded element fails offline syntax or check-digit validation for its codeSystem"),
     CDA_P001("CDA-P001", Severity.ERROR, "InvalidCdaInput",
             "Input could not be parsed as a valid HL7 CDA document");
 

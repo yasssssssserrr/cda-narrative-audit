@@ -34,6 +34,10 @@ public final class CdaClinicalExtractor {
     public static final String LOINC_PROBLEMS = "11450-4";
     public static final String LOINC_ALLERGIES = "48765-2";
     public static final String LOINC_MEDICATIONS = "10160-0";
+    public static final String LOINC_IMMUNIZATIONS = "11369-6";
+    public static final String LOINC_VITAL_SIGNS = "8716-3";
+    public static final String LOINC_RESULTS = "30954-2";
+    public static final String LOINC_PROCEDURES = "47519-4";
 
     private static final Set<String> MAPPED_HEADER_ELEMENTS = Set.of(
             "realmCode", "typeId", "templateId", "id", "code", "title", "effectiveTime",
@@ -272,9 +276,17 @@ public final class CdaClinicalExtractor {
                     ? extractAllergies(entries) : List.of();
             List<CcdExtract.MedicationData> medications = LOINC_MEDICATIONS.equals(loinc)
                     ? extractMedications(entries) : List.of();
+            List<CcdExtract.ImmunizationData> immunizations = LOINC_IMMUNIZATIONS.equals(loinc)
+                    ? extractImmunizations(entries) : List.of();
+            List<CcdExtract.ObservationData> observations =
+                    (LOINC_VITAL_SIGNS.equals(loinc) || LOINC_RESULTS.equals(loinc))
+                    ? extractObservations(entries) : List.of();
+            List<CcdExtract.ProcedureData> procedures = LOINC_PROCEDURES.equals(loinc)
+                    ? extractProcedures(entries) : List.of();
 
             result.add(new CcdExtract.SectionData(
-                    loinc, title, xpathOf(section), entries.size(), problems, allergies, medications));
+                    loinc, title, xpathOf(section), entries.size(),
+                    problems, allergies, medications, immunizations, observations, procedures));
         }
         return List.copyOf(result);
     }
@@ -501,6 +513,225 @@ public final class CdaClinicalExtractor {
                     List.copyOf(unmapped)));
         }
         return List.copyOf(meds);
+    }
+
+    private static List<CcdExtract.ImmunizationData> extractImmunizations(List<Element> entries) {
+        var imms = new ArrayList<CcdExtract.ImmunizationData>();
+        for (Element entry : entries) {
+            Element sbadm = firstChild(entry, "substanceAdministration");
+            if (sbadm == null) {
+                continue;
+            }
+            String status = statusCodeOf(sbadm);
+            boolean negated = "true".equalsIgnoreCase(attr(sbadm, "negationInd"));
+
+            CcdExtract.CodingData vaccineCode = null;
+            String vaccineName = null;
+            String lotNumber = null;
+            String ref = referenceOf(firstChild(sbadm, "text"));
+            Element consumable = firstChild(sbadm, "consumable");
+            Element mfgProd = consumable != null ? firstChild(consumable, "manufacturedProduct") : null;
+            Element material = mfgProd != null ? firstChild(mfgProd, "manufacturedMaterial") : null;
+            if (material != null) {
+                Element codeEl = firstChild(material, "code");
+                if (codeEl != null) {
+                    vaccineCode = codingOf(codeEl);
+                    if (ref == null) {
+                        ref = referenceOf(firstChild(codeEl, "originalText"));
+                    }
+                }
+                vaccineName = textOf(firstChild(material, "name"));
+                lotNumber = textOf(firstChild(material, "lotNumberText"));
+            }
+
+            Element eff = firstChild(sbadm, "effectiveTime");
+            String occurrence = eff != null ? attr(eff, "value") : null;
+            if (occurrence == null && eff != null) {
+                occurrence = attr(firstChild(eff, "low"), "value");
+            }
+
+            CcdExtract.CodingData route = codingOf(firstChild(sbadm, "routeCode"));
+            Element doseEl = firstChild(sbadm, "doseQuantity");
+            String doseValue = (doseEl != null && !hasAttr(doseEl, "nullFlavor")) ? attr(doseEl, "value") : null;
+            String doseUnit = (doseEl != null && !hasAttr(doseEl, "nullFlavor")) ? attr(doseEl, "unit") : null;
+
+            var unmapped = new ArrayList<String>();
+            for (Element child : directChildElements(sbadm)) {
+                String n = child.getLocalName();
+                if (!Set.of("templateId", "id", "text", "statusCode", "effectiveTime",
+                        "routeCode", "doseQuantity", "consumable").contains(n)) {
+                    unmapped.add(n);
+                }
+            }
+
+            imms.add(new CcdExtract.ImmunizationData(
+                    idStringOf(firstChild(sbadm, "id")),
+                    xpathOf(sbadm),
+                    status,
+                    negated,
+                    vaccineCode,
+                    vaccineName,
+                    lotNumber,
+                    ref,
+                    occurrence,
+                    route,
+                    doseValue,
+                    doseUnit,
+                    List.copyOf(unmapped)));
+        }
+        return List.copyOf(imms);
+    }
+
+    private static List<CcdExtract.ObservationData> extractObservations(List<Element> entries) {
+        var obsList = new ArrayList<CcdExtract.ObservationData>();
+        for (Element entry : entries) {
+            Element organizer = firstChild(entry, "organizer");
+            if (organizer != null) {
+                Element orgEff = firstChild(organizer, "effectiveTime");
+                String fallbackTime = orgEff != null
+                        ? (attr(orgEff, "value") != null ? attr(orgEff, "value") : attr(firstChild(orgEff, "low"), "value"))
+                        : null;
+                for (Element comp : directChildren(organizer, "component")) {
+                    Element obs = firstChild(comp, "observation");
+                    if (obs != null) {
+                        obsList.add(extractObservation(obs, fallbackTime));
+                    }
+                }
+            } else {
+                Element obs = firstChild(entry, "observation");
+                if (obs != null) {
+                    obsList.add(extractObservation(obs, null));
+                }
+            }
+        }
+        return List.copyOf(obsList);
+    }
+
+    private static CcdExtract.ObservationData extractObservation(Element obs, String fallbackTime) {
+        Element codeEl = firstChild(obs, "code");
+        CcdExtract.CodingData code = codingOf(codeEl);
+        String ref = referenceOf(firstChild(obs, "text"));
+        if (ref == null && codeEl != null) {
+            ref = referenceOf(firstChild(codeEl, "originalText"));
+        }
+        Element eff = firstChild(obs, "effectiveTime");
+        String effTime = eff != null ? attr(eff, "value") : null;
+        if (effTime == null && eff != null) {
+            effTime = attr(firstChild(eff, "low"), "value");
+        }
+        if (effTime == null) {
+            effTime = fallbackTime;
+        }
+
+        Element val = firstChild(obs, "value");
+        String xsiType = val != null ? val.getAttributeNS("http://www.w3.org/2001/XMLSchema-instance", "type") : null;
+        String valueType = xsiType != null && xsiType.contains(":") ? xsiType.substring(xsiType.indexOf(':') + 1) : xsiType;
+        String qtyVal = null;
+        String qtyUnit = null;
+        CcdExtract.CodingData valCode = null;
+        String valStr = null;
+        if (val != null && !hasAttr(val, "nullFlavor")) {
+            if ("PQ".equals(valueType) || (valueType == null && hasAttr(val, "value"))) {
+                qtyVal = attr(val, "value");
+                qtyUnit = attr(val, "unit");
+                valueType = "PQ";
+            } else if ("CD".equals(valueType) || "CE".equals(valueType) || "CV".equals(valueType) || hasAttr(val, "code")) {
+                valCode = codingOf(val);
+                valueType = "CD";
+            } else {
+                String txt = textOf(val);
+                if (!txt.isBlank()) {
+                    valStr = txt;
+                    valueType = "ST";
+                }
+            }
+        }
+
+        CcdExtract.CodingData interp = codingOf(firstChild(obs, "interpretationCode"));
+        String refRangeText = null;
+        Element rr = firstChild(obs, "referenceRange");
+        Element obsRange = rr != null ? firstChild(rr, "observationRange") : null;
+        if (obsRange != null) {
+            String txt = textOf(firstChild(obsRange, "text"));
+            if (!txt.isBlank()) {
+                refRangeText = txt;
+            }
+        }
+
+        var unmapped = new ArrayList<String>();
+        for (Element child : directChildElements(obs)) {
+            String n = child.getLocalName();
+            if (!Set.of("templateId", "id", "code", "text", "statusCode", "effectiveTime",
+                    "value", "interpretationCode", "referenceRange").contains(n)) {
+                unmapped.add(n);
+            }
+        }
+
+        return new CcdExtract.ObservationData(
+                idStringOf(firstChild(obs, "id")),
+                xpathOf(obs),
+                statusCodeOf(obs),
+                code,
+                ref,
+                effTime,
+                valueType,
+                qtyVal,
+                qtyUnit,
+                valCode,
+                valStr,
+                interp,
+                refRangeText,
+                List.copyOf(unmapped));
+    }
+
+    private static List<CcdExtract.ProcedureData> extractProcedures(List<Element> entries) {
+        var procs = new ArrayList<CcdExtract.ProcedureData>();
+        for (Element entry : entries) {
+            Element act = firstChild(entry, "procedure");
+            if (act == null) {
+                act = firstChild(entry, "act");
+            }
+            if (act == null) {
+                act = firstChild(entry, "observation");
+            }
+            if (act == null) {
+                continue;
+            }
+            Element codeEl = firstChild(act, "code");
+            CcdExtract.CodingData code = codingOf(codeEl);
+            String ref = referenceOf(firstChild(act, "text"));
+            if (ref == null && codeEl != null) {
+                ref = referenceOf(firstChild(codeEl, "originalText"));
+            }
+            Element eff = firstChild(act, "effectiveTime");
+            String start = eff != null ? attr(firstChild(eff, "low"), "value") : null;
+            String end = eff != null ? attr(firstChild(eff, "high"), "value") : null;
+            String point = eff != null ? attr(eff, "value") : null;
+            CcdExtract.CodingData site = codingOf(firstChild(act, "targetSiteCode"));
+            boolean negated = "true".equalsIgnoreCase(attr(act, "negationInd"));
+
+            var unmapped = new ArrayList<String>();
+            for (Element child : directChildElements(act)) {
+                String n = child.getLocalName();
+                if (!Set.of("templateId", "id", "code", "text", "statusCode", "effectiveTime", "targetSiteCode").contains(n)) {
+                    unmapped.add(n);
+                }
+            }
+
+            procs.add(new CcdExtract.ProcedureData(
+                    idStringOf(firstChild(act, "id")),
+                    xpathOf(act),
+                    statusCodeOf(act),
+                    negated,
+                    code,
+                    ref,
+                    start,
+                    end,
+                    point,
+                    site,
+                    List.copyOf(unmapped)));
+        }
+        return List.copyOf(procs);
     }
 
     private static Document parseHardenedDom(byte[] bytes) throws CdaParseException {

@@ -92,13 +92,16 @@ class CdaToFhirMapperTest {
         assertTrue(loss.resourcesGenerated().get("Condition") >= 1);
         assertTrue(loss.resourcesGenerated().get("AllergyIntolerance") >= 1);
         assertTrue(loss.resourcesGenerated().get("MedicationStatement") >= 1);
+        assertTrue(loss.resourcesGenerated().get("Immunization") >= 1);
+        assertTrue(loss.resourcesGenerated().get("Observation") >= 1);
+        assertTrue(loss.resourcesGenerated().get("Procedure") >= 1);
         assertEquals(1, loss.resourcesGenerated().get("Provenance"));
 
-        // Loss report explicitly marks conversion lossy and lists unmapped sections.
+        // Loss report explicitly marks conversion lossy and lists remaining unmapped sections.
         JsonNode lossJson = JSON.readTree(loss.toJson());
         assertFalse(lossJson.get("summary").get("lossless").asBoolean());
-        assertTrue(loss.unmapped().stream().anyMatch(u -> u.cdaElement().contains("RESULTS")));
-        assertTrue(loss.unmapped().stream().anyMatch(u -> u.cdaElement().contains("VITAL SIGNS")));
+        assertTrue(loss.unmapped().stream().anyMatch(u -> u.cdaElement().contains("ENCOUNTERS")));
+        assertTrue(loss.unmapped().stream().anyMatch(u -> u.cdaElement().contains("SOCIAL HISTORY")));
 
         // Provenance references ClinicalDocument.id and every mapped clinical resource.
         JsonNode provenance = findByType(bundle, "Provenance");
@@ -120,7 +123,22 @@ class CdaToFhirMapperTest {
         assertTrue(result.lossReport().resourcesGenerated().get("Condition") >= 1);
         assertTrue(result.lossReport().resourcesGenerated().get("AllergyIntolerance") >= 1);
         assertTrue(result.lossReport().resourcesGenerated().get("MedicationStatement") >= 1);
-        assertTrue(result.lossReport().unmapped().size() >= 10);
+        assertTrue(result.lossReport().resourcesGenerated().get("Immunization") >= 1);
+        assertTrue(result.lossReport().resourcesGenerated().get("Observation") >= 1);
+        assertTrue(result.lossReport().resourcesGenerated().get("Procedure") >= 1);
+        assertTrue(result.lossReport().unmapped().size() >= 5);
+    }
+
+    @Test
+    void mapsSyntheticElgaImmunizationAndValidatesWithHapiFhir() throws Exception {
+        var extractor = new CdaClinicalExtractor();
+        CcdExtract ccd = extractor.extract(Path.of("samples/synthetic/elga-eimpfpass-synthetic.xml"));
+        CdaToFhirMapper.MappingResult result = CdaToFhirMapper.map("samples/synthetic/elga-eimpfpass-synthetic.xml", ccd);
+
+        assertValidFhirR4(result.bundleJson());
+        assertEquals(1, result.lossReport().resourcesGenerated().get("Patient"));
+        assertEquals(1, result.lossReport().resourcesGenerated().get("Immunization"));
+        assertEquals(1, result.lossReport().resourcesGenerated().get("Provenance"));
     }
 
     @Test
@@ -230,9 +248,9 @@ class CdaToFhirMapperTest {
                       </entry>
                     </section></component>
                     <component><section>
-                      <code code="8716-3" codeSystem="2.16.840.1.113883.6.1" displayName="Vital signs"/>
-                      <title>Vital Signs</title>
-                      <text><paragraph>BP 120/80</paragraph></text>
+                      <code code="46240-8" codeSystem="2.16.840.1.113883.6.1" displayName="Encounters"/>
+                      <title>Encounters</title>
+                      <text><paragraph>Outpatient visit</paragraph></text>
                     </section></component>
                   </structuredBody></component>
                 </ClinicalDocument>
@@ -259,11 +277,12 @@ class CdaToFhirMapperTest {
         assertEquals("active", med.get("status").asText());
         assertEquals(5, med.get("dosage").get(0).get("doseAndRate").get(0).get("doseQuantity").get("value").asInt());
 
-        // Null-flavored problem observation & unmapped Vital Signs section & custodian header are in loss report.
+        // Null-flavored problem observation & unmapped Encounters section & custodian header are in loss report.
         assertTrue(result.lossReport().unmapped().stream().anyMatch(u -> u.reason().contains("nullFlavor")));
-        assertTrue(result.lossReport().unmapped().stream().anyMatch(u -> u.cdaElement().contains("Vital Signs")));
+        assertTrue(result.lossReport().unmapped().stream().anyMatch(u -> u.cdaElement().contains("Encounters")));
         assertTrue(result.lossReport().unmapped().stream().anyMatch(u -> u.cdaElement().equals("Header/custodian")));
         assertTrue(result.lossReport().toMarkdown().contains("This conversion is **lossy**"));
+        assertTrue(result.lossReport().toHtml().contains("Lossy conversion notice"));
     }
 
     @Test
@@ -271,6 +290,7 @@ class CdaToFhirMapperTest {
         Path bundleOut = tempDir.resolve("bundle.json");
         Path lossJson = tempDir.resolve("loss.json");
         Path lossMd = tempDir.resolve("loss.md");
+        Path lossHtml = tempDir.resolve("loss.html");
 
         var outBytes = new ByteArrayOutputStream();
         var errBytes = new ByteArrayOutputStream();
@@ -278,7 +298,8 @@ class CdaToFhirMapperTest {
                 "map", "samples/corpus/hl7-ccda-r21-ccd.xml",
                 "--out", bundleOut.toString(),
                 "--loss-report", lossJson.toString(),
-                "--loss-markdown", lossMd.toString()
+                "--loss-markdown", lossMd.toString(),
+                "--loss-html", lossHtml.toString()
         }, new PrintStream(outBytes, true, StandardCharsets.UTF_8),
                 new PrintStream(errBytes, true, StandardCharsets.UTF_8));
 
@@ -286,6 +307,8 @@ class CdaToFhirMapperTest {
         assertTrue(Files.isRegularFile(bundleOut));
         assertTrue(Files.isRegularFile(lossJson));
         assertTrue(Files.isRegularFile(lossMd));
+        assertTrue(Files.isRegularFile(lossHtml));
+        assertTrue(Files.readString(lossHtml).contains("CDA to FHIR R4 Mapping Loss Report"));
         assertValidFhirR4(Files.readString(bundleOut));
 
         // Missing --out exits 2.

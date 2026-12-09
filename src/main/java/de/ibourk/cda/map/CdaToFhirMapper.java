@@ -107,6 +107,18 @@ public final class CdaToFhirMapper {
                 case CdaClinicalExtractor.LOINC_MEDICATIONS -> mapMedications(
                         docKey, ccd, section, patientFullUrl, usedUrns, entries, provenanceTargets,
                         resourceCounts, mapped, unmapped);
+                case CdaClinicalExtractor.LOINC_IMMUNIZATIONS -> mapImmunizations(
+                        docKey, ccd, section, patientFullUrl, usedUrns, entries, provenanceTargets,
+                        resourceCounts, mapped, unmapped);
+                case CdaClinicalExtractor.LOINC_VITAL_SIGNS -> mapObservations(
+                        docKey, ccd, section, patientFullUrl, "vital-signs", "Vital Signs", usedUrns,
+                        entries, provenanceTargets, resourceCounts, mapped, unmapped);
+                case CdaClinicalExtractor.LOINC_RESULTS -> mapObservations(
+                        docKey, ccd, section, patientFullUrl, "laboratory", "Laboratory", usedUrns,
+                        entries, provenanceTargets, resourceCounts, mapped, unmapped);
+                case CdaClinicalExtractor.LOINC_PROCEDURES -> mapProcedures(
+                        docKey, ccd, section, patientFullUrl, usedUrns, entries, provenanceTargets,
+                        resourceCounts, mapped, unmapped);
                 default -> {
                     String label = section.title().isBlank()
                             ? "Section (LOINC " + section.loincCode() + ")"
@@ -114,7 +126,7 @@ public final class CdaToFhirMapper {
                     unmapped.add(new LossReport.UnmappedItem(
                             section.xpath(),
                             label,
-                            "Section not in Phase 2 CCD scope (only Problems 11450-4, Allergies 48765-2, Medications 10160-0 are mapped); "
+                            "Section not in mapped clinical summary scope (Problems, Allergies, Medications, Immunizations, Vital Signs, Results, Procedures); "
                                     + section.entryCount() + " entry element(s) skipped"));
                 }
             }
@@ -137,7 +149,7 @@ public final class CdaToFhirMapper {
         var lossReport = new LossReport(
                 sourceFile,
                 docKey,
-                "C-CDA R2.1 CCD (LOINC " + (ccd.documentCode() != null ? ccd.documentCode() : "unspecified") + ")",
+                "CDA R2 Clinical Summary (LOINC " + (ccd.documentCode() != null ? ccd.documentCode() : "unspecified") + ")",
                 Collections.unmodifiableMap(resourceCounts),
                 List.copyOf(mapped),
                 List.copyOf(unmapped));
@@ -432,6 +444,257 @@ public final class CdaToFhirMapper {
                         med.xpath() + "/" + sub, sub, "Sub-element not mapped onto MedicationStatement"));
             }
         }
+    }
+
+    private static void mapImmunizations(
+            String docKey,
+            CcdExtract ccd,
+            CcdExtract.SectionData section,
+            String patientFullUrl,
+            Set<String> usedUrns,
+            List<Map<String, Object>> entries,
+            List<Map<String, Object>> provenanceTargets,
+            Map<String, Integer> resourceCounts,
+            List<LossReport.MappedItem> mapped,
+            List<LossReport.UnmappedItem> unmapped) {
+        if (patientFullUrl == null) {
+            unmapped.add(new LossReport.UnmappedItem(
+                    section.xpath(), "Immunizations section", "Skipped because Immunization.patient requires a Patient"));
+            return;
+        }
+        for (CcdExtract.ImmunizationData imm : section.immunizations()) {
+            String narrativeText = resolveNarrative(ccd, imm.narrativeRef());
+            String fallbackText = (narrativeText != null && !narrativeText.isBlank())
+                    ? narrativeText
+                    : (imm.vaccineName() != null && !imm.vaccineName().isBlank() ? imm.vaccineName() : null);
+            boolean hasCode = imm.vaccineCode() != null && imm.vaccineCode().isUsable();
+            if (!hasCode && fallbackText == null) {
+                unmapped.add(new LossReport.UnmappedItem(
+                        imm.xpath(), "Immunization entry", "No usable vaccine code or narrative text; Immunization skipped"));
+                continue;
+            }
+            String key = imm.elementId() != null ? imm.elementId() : imm.xpath();
+            String fullUrl = uniqueUrn(usedUrns, docKey, "Immunization", key);
+
+            var res = new LinkedHashMap<String, Object>();
+            res.put("resourceType", "Immunization");
+            res.put("status", imm.negated() ? "not-done" : "completed");
+            res.put("vaccineCode", hasCode
+                    ? toCodeableConcept(imm.vaccineCode(), fallbackText)
+                    : Map.of("text", fallbackText));
+            res.put("patient", Map.of("reference", patientFullUrl));
+
+            String occurrence = toFhirDateTime(imm.occurrenceTime());
+            if (occurrence != null) {
+                res.put("occurrenceDateTime", occurrence);
+            } else {
+                res.put("occurrenceString", "unknown");
+                unmapped.add(new LossReport.UnmappedItem(
+                        imm.xpath() + "/effectiveTime", "effectiveTime",
+                        "Missing or unparseable immunization date; occurrenceString set to 'unknown'"));
+            }
+            if (imm.lotNumber() != null && !imm.lotNumber().isBlank()) {
+                res.put("lotNumber", imm.lotNumber());
+            }
+            if (imm.routeCode() != null && imm.routeCode().isUsable()) {
+                res.put("route", toCodeableConcept(imm.routeCode(), null));
+            }
+            if (imm.doseValue() != null) {
+                try {
+                    BigDecimal numeric = new BigDecimal(imm.doseValue());
+                    var qty = new LinkedHashMap<String, Object>();
+                    qty.put("value", numeric);
+                    if (imm.doseUnit() != null && !imm.doseUnit().isBlank()) {
+                        qty.put("unit", imm.doseUnit());
+                    }
+                    res.put("doseQuantity", qty);
+                } catch (NumberFormatException e) {
+                    unmapped.add(new LossReport.UnmappedItem(
+                            imm.xpath() + "/doseQuantity", "doseQuantity",
+                            "Non-numeric doseQuantity value '" + imm.doseValue() + "' skipped"));
+                }
+            }
+
+            addEntry(entries, fullUrl, "Immunization", res, resourceCounts);
+            provenanceTargets.add(Map.of("reference", fullUrl));
+            mapped.add(new LossReport.MappedItem(imm.xpath(), "Immunization substanceAdministration", "Immunization", fullUrl));
+
+            for (String sub : imm.unmappedSubElements()) {
+                unmapped.add(new LossReport.UnmappedItem(
+                        imm.xpath() + "/" + sub, sub, "Sub-element not mapped onto Immunization"));
+            }
+        }
+    }
+
+    private static void mapObservations(
+            String docKey,
+            CcdExtract ccd,
+            CcdExtract.SectionData section,
+            String patientFullUrl,
+            String categoryCode,
+            String categoryDisplay,
+            Set<String> usedUrns,
+            List<Map<String, Object>> entries,
+            List<Map<String, Object>> provenanceTargets,
+            Map<String, Integer> resourceCounts,
+            List<LossReport.MappedItem> mapped,
+            List<LossReport.UnmappedItem> unmapped) {
+        if (patientFullUrl == null) {
+            unmapped.add(new LossReport.UnmappedItem(
+                    section.xpath(), categoryDisplay + " section", "Skipped because Observation.subject requires a Patient"));
+            return;
+        }
+        for (CcdExtract.ObservationData obs : section.observations()) {
+            String narrativeText = resolveNarrative(ccd, obs.narrativeRef());
+            boolean hasCode = obs.code() != null && obs.code().isUsable();
+            if (!hasCode && narrativeText == null) {
+                unmapped.add(new LossReport.UnmappedItem(
+                        obs.xpath(), categoryDisplay + " observation", "No usable code or narrative text; Observation skipped"));
+                continue;
+            }
+            String key = obs.elementId() != null ? obs.elementId() : obs.xpath();
+            String fullUrl = uniqueUrn(usedUrns, docKey, "Observation", key);
+
+            var res = new LinkedHashMap<String, Object>();
+            res.put("resourceType", "Observation");
+            res.put("status", mapObsStatus(obs.statusCode()));
+            res.put("category", List.of(codingConcept(
+                    "http://terminology.hl7.org/CodeSystem/observation-category", categoryCode, categoryDisplay)));
+            res.put("code", hasCode
+                    ? toCodeableConcept(obs.code(), narrativeText)
+                    : Map.of("text", narrativeText));
+            res.put("subject", Map.of("reference", patientFullUrl));
+
+            String eff = toFhirDateTime(obs.effectiveTime());
+            if (eff != null) {
+                res.put("effectiveDateTime", eff);
+            }
+
+            if ("PQ".equals(obs.valueType()) && obs.quantityValue() != null) {
+                try {
+                    BigDecimal numeric = new BigDecimal(obs.quantityValue());
+                    var qty = new LinkedHashMap<String, Object>();
+                    qty.put("value", numeric);
+                    if (obs.quantityUnit() != null && !obs.quantityUnit().isBlank()) {
+                        qty.put("unit", obs.quantityUnit());
+                    }
+                    res.put("valueQuantity", qty);
+                } catch (NumberFormatException e) {
+                    res.put("valueString", obs.quantityValue());
+                }
+            } else if ("CD".equals(obs.valueType()) && obs.valueCode() != null && obs.valueCode().isUsable()) {
+                res.put("valueCodeableConcept", toCodeableConcept(obs.valueCode(), null));
+            } else if (obs.valueString() != null && !obs.valueString().isBlank()) {
+                res.put("valueString", obs.valueString());
+            }
+
+            if (obs.interpretationCode() != null && obs.interpretationCode().isUsable()) {
+                res.put("interpretation", List.of(toCodeableConcept(obs.interpretationCode(), null)));
+            }
+            if (obs.referenceRangeText() != null && !obs.referenceRangeText().isBlank()) {
+                res.put("referenceRange", List.of(Map.of("text", obs.referenceRangeText())));
+            }
+
+            addEntry(entries, fullUrl, "Observation", res, resourceCounts);
+            provenanceTargets.add(Map.of("reference", fullUrl));
+            mapped.add(new LossReport.MappedItem(
+                    obs.xpath(), categoryDisplay + " observation", "Observation", fullUrl));
+
+            for (String sub : obs.unmappedSubElements()) {
+                unmapped.add(new LossReport.UnmappedItem(
+                        obs.xpath() + "/" + sub, sub, "Sub-element not mapped onto Observation"));
+            }
+        }
+    }
+
+    private static void mapProcedures(
+            String docKey,
+            CcdExtract ccd,
+            CcdExtract.SectionData section,
+            String patientFullUrl,
+            Set<String> usedUrns,
+            List<Map<String, Object>> entries,
+            List<Map<String, Object>> provenanceTargets,
+            Map<String, Integer> resourceCounts,
+            List<LossReport.MappedItem> mapped,
+            List<LossReport.UnmappedItem> unmapped) {
+        if (patientFullUrl == null) {
+            unmapped.add(new LossReport.UnmappedItem(
+                    section.xpath(), "Procedures section", "Skipped because Procedure.subject requires a Patient"));
+            return;
+        }
+        for (CcdExtract.ProcedureData proc : section.procedures()) {
+            String narrativeText = resolveNarrative(ccd, proc.narrativeRef());
+            boolean hasCode = proc.code() != null && proc.code().isUsable();
+            if (!hasCode && narrativeText == null) {
+                unmapped.add(new LossReport.UnmappedItem(
+                        proc.xpath(), "Procedure entry", "No usable code or narrative text; Procedure skipped"));
+                continue;
+            }
+            String key = proc.elementId() != null ? proc.elementId() : proc.xpath();
+            String fullUrl = uniqueUrn(usedUrns, docKey, "Procedure", key);
+
+            var res = new LinkedHashMap<String, Object>();
+            res.put("resourceType", "Procedure");
+            res.put("status", proc.negated() ? "not-done" : mapProcStatus(proc.statusCode()));
+            res.put("code", hasCode
+                    ? toCodeableConcept(proc.code(), narrativeText)
+                    : Map.of("text", narrativeText));
+            res.put("subject", Map.of("reference", patientFullUrl));
+
+            String start = toFhirDateTime(proc.performedStart());
+            String end = toFhirDateTime(proc.performedEnd());
+            String point = toFhirDateTime(proc.performedPoint());
+            if (start != null || end != null) {
+                var period = new LinkedHashMap<String, Object>();
+                if (start != null) {
+                    period.put("start", start);
+                }
+                if (end != null) {
+                    period.put("end", end);
+                }
+                res.put("performedPeriod", period);
+            } else if (point != null) {
+                res.put("performedDateTime", point);
+            }
+            if (proc.bodySiteCode() != null && proc.bodySiteCode().isUsable()) {
+                res.put("bodySite", List.of(toCodeableConcept(proc.bodySiteCode(), null)));
+            }
+
+            addEntry(entries, fullUrl, "Procedure", res, resourceCounts);
+            provenanceTargets.add(Map.of("reference", fullUrl));
+            mapped.add(new LossReport.MappedItem(proc.xpath(), "Procedure entry", "Procedure", fullUrl));
+
+            for (String sub : proc.unmappedSubElements()) {
+                unmapped.add(new LossReport.UnmappedItem(
+                        proc.xpath() + "/" + sub, sub, "Sub-element not mapped onto Procedure"));
+            }
+        }
+    }
+
+    private static String mapObsStatus(String cdaStatus) {
+        if (cdaStatus == null) {
+            return "final";
+        }
+        return switch (cdaStatus.toLowerCase(Locale.ROOT)) {
+            case "completed" -> "final";
+            case "active" -> "preliminary";
+            case "aborted", "cancelled" -> "cancelled";
+            default -> "unknown";
+        };
+    }
+
+    private static String mapProcStatus(String cdaStatus) {
+        if (cdaStatus == null) {
+            return "completed";
+        }
+        return switch (cdaStatus.toLowerCase(Locale.ROOT)) {
+            case "completed" -> "completed";
+            case "active" -> "in-progress";
+            case "aborted", "cancelled" -> "stopped";
+            case "new" -> "preparation";
+            default -> "unknown";
+        };
     }
 
     private static Map<String, Object> buildDosage(
