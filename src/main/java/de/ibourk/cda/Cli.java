@@ -1,5 +1,9 @@
 package de.ibourk.cda;
 
+import de.ibourk.cda.map.CcdExtract;
+import de.ibourk.cda.map.CdaClinicalExtractor;
+import de.ibourk.cda.map.CdaToFhirMapper;
+import de.ibourk.cda.map.LossReport;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -28,8 +32,11 @@ public final class Cli {
     public static final int EXIT_USAGE_OR_IO = 2;
 
     private static final String USAGE =
-            "usage: cda-audit audit <file-or-folder>... [--json <file>] [--sarif <file>] "
-                    + "[--markdown <file>] [--fail-on error|warning]";
+            "usage:\n"
+                    + "  cda-audit audit <file-or-folder>... [--json <file>] [--sarif <file>] "
+                    + "[--markdown <file>] [--fail-on error|warning]\n"
+                    + "  cda-audit map <cda.xml> --out <bundle.json> [--loss-report <loss.json>] "
+                    + "[--loss-markdown <loss.md>]";
 
     private Cli() {
     }
@@ -49,6 +56,9 @@ public final class Cli {
         if ("--version".equals(args[0]) || "-V".equals(args[0])) {
             out.println(TOOL_NAME + " " + TOOL_VERSION);
             return EXIT_CLEAN;
+        }
+        if ("map".equals(args[0])) {
+            return runMap(args, out, err, new CdaClinicalExtractor(parser.maxBytes()));
         }
         if (!"audit".equals(args[0])) {
             return usage(err, "unknown command: " + args[0]);
@@ -146,6 +156,91 @@ public final class Cli {
         }
 
         return failedCount == 0 ? EXIT_CLEAN : EXIT_FINDINGS;
+    }
+
+    private static int runMap(String[] args, PrintStream out, PrintStream err, CdaClinicalExtractor extractor) {
+        Path input = null;
+        Path bundleOut = null;
+        Path lossJsonOut = null;
+        Path lossMdOut = null;
+
+        for (int i = 1; i < args.length; i++) {
+            String arg = args[i];
+            switch (arg) {
+                case "--help", "-h" -> {
+                    out.println(USAGE);
+                    return EXIT_CLEAN;
+                }
+                case "--out" -> {
+                    if (++i == args.length) {
+                        return usage(err, "--out needs a file path");
+                    }
+                    bundleOut = Path.of(args[i]);
+                }
+                case "--loss-report" -> {
+                    if (++i == args.length) {
+                        return usage(err, "--loss-report needs a file path");
+                    }
+                    lossJsonOut = Path.of(args[i]);
+                }
+                case "--loss-markdown" -> {
+                    if (++i == args.length) {
+                        return usage(err, "--loss-markdown needs a file path");
+                    }
+                    lossMdOut = Path.of(args[i]);
+                }
+                default -> {
+                    if (arg.startsWith("-")) {
+                        return usage(err, "unknown option: " + arg);
+                    }
+                    if (input != null) {
+                        return usage(err, "map accepts exactly one CDA input file");
+                    }
+                    input = Path.of(arg);
+                }
+            }
+        }
+
+        if (input == null) {
+            return usage(err, "missing CDA input file");
+        }
+        if (bundleOut == null) {
+            return usage(err, "--out <bundle.json> is required");
+        }
+        if (!Files.isRegularFile(input)) {
+            err.println("not a file: " + input);
+            return EXIT_USAGE_OR_IO;
+        }
+
+        String label = input.toString().replace('\\', '/');
+        CcdExtract extracted;
+        try {
+            extracted = extractor.extract(input);
+        } catch (CdaParseException e) {
+            err.println("FAIL " + label + ": " + e.getMessage());
+            return EXIT_FINDINGS;
+        } catch (IOException e) {
+            err.println("cannot read " + input + ": " + e.getMessage());
+            return EXIT_USAGE_OR_IO;
+        }
+
+        CdaToFhirMapper.MappingResult result = CdaToFhirMapper.map(label, extracted);
+        if (!writeReport(bundleOut, result.bundleJson(), err)) {
+            return EXIT_USAGE_OR_IO;
+        }
+        LossReport loss = result.lossReport();
+        if (lossJsonOut != null && !writeReport(lossJsonOut, loss.toJson(), err)) {
+            return EXIT_USAGE_OR_IO;
+        }
+        if (lossMdOut != null && !writeReport(lossMdOut, loss.toMarkdown(), err)) {
+            return EXIT_USAGE_OR_IO;
+        }
+
+        out.printf("MAPPED %s -> %s (%s)%n",
+                label, bundleOut.toString().replace('\\', '/'), loss.resourcesGenerated());
+        out.printf("Loss report (lossy): %d mapped item(s), %d unmapped/dropped item(s)%n",
+                loss.mapped().size(), loss.unmapped().size());
+        return EXIT_CLEAN;
     }
 
     private static DocumentReport auditFile(CdaXmlParser parser, Path file) {

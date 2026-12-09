@@ -18,4 +18,6 @@ jobs:
           cache: maven
       - run: ./mvnw -B verify
       - name: Smoke-test packaged CLI jar
-        run: java -jar target/cda-narrative-audit-1.0.0.jar audit samples/synthetic/clean-cda.xml samples/synthetic/elga-eimpfpass-synthetic.xml
+        run: |
+          java -jar target/cda-narrative-audit-1.0.0.jar audit samples/synthetic/clean-cda.xml samples/synthetic/elga-eimpfpass-synthetic.xml
+          java -jar target/cda-narrative-audit-1.0.0.jar map samples/corpus/hl7-ccda-r21-ccd.xml --out target/ci-bundle.json --loss-report target/ci-loss.json --loss-markdown target/ci-loss.md

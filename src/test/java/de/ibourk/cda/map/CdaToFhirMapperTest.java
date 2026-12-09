@@ -1,0 +1,334 @@
+package de.ibourk.cda.map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import ca.uhn.fhir.context.FhirContext;
+import ca.uhn.fhir.context.support.DefaultProfileValidationSupport;
+import ca.uhn.fhir.validation.FhirValidator;
+import ca.uhn.fhir.validation.ResultSeverityEnum;
+import ca.uhn.fhir.validation.SingleValidationMessage;
+import ca.uhn.fhir.validation.ValidationResult;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import de.ibourk.cda.CdaParseException;
+import de.ibourk.cda.Cli;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.regex.Pattern;
+import org.hl7.fhir.common.hapi.validation.support.CommonCodeSystemsTerminologyService;
+import org.hl7.fhir.common.hapi.validation.support.InMemoryTerminologyServerValidationSupport;
+import org.hl7.fhir.common.hapi.validation.support.UnknownCodeSystemWarningValidationSupport;
+import org.hl7.fhir.common.hapi.validation.support.ValidationSupportChain;
+import org.hl7.fhir.common.hapi.validation.validator.FhirInstanceValidator;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Tests the Phase 2 C-CDA CCD -> FHIR R4 transaction Bundle mapper, deterministic urn:uuid IDs,
+ * Provenance linkage, loss report completeness, XXE/size-limit hardening, and HAPI FHIR R4 validation.
+ */
+class CdaToFhirMapperTest {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Pattern URN_UUID = Pattern.compile(
+            "^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$");
+
+    private static FhirValidator fhirValidator;
+
+    @BeforeAll
+    static void initValidator() {
+        FhirContext ctx = FhirContext.forR4();
+        var unknownTx = new UnknownCodeSystemWarningValidationSupport(ctx);
+        unknownTx.setNonExistentCodeSystemSeverity(
+                UnknownCodeSystemWarningValidationSupport.IssueSeverity.WARNING);
+
+        var chain = new ValidationSupportChain(
+                new DefaultProfileValidationSupport(ctx),
+                new CommonCodeSystemsTerminologyService(ctx),
+                new InMemoryTerminologyServerValidationSupport(ctx),
+                unknownTx);
+        var instanceValidator = new FhirInstanceValidator(chain);
+        instanceValidator.setErrorForUnknownProfiles(true);
+
+        fhirValidator = ctx.newValidator();
+        fhirValidator.registerValidatorModule(instanceValidator);
+    }
+
+    @Test
+    void mapsHl7CcdaR21CcdAndValidatesWithHapiFhir() throws Exception {
+        var extractor = new CdaClinicalExtractor();
+        CcdExtract ccd = extractor.extract(Path.of("samples/corpus/hl7-ccda-r21-ccd.xml"));
+
+        CdaToFhirMapper.MappingResult run1 = CdaToFhirMapper.map("samples/corpus/hl7-ccda-r21-ccd.xml", ccd);
+        CdaToFhirMapper.MappingResult run2 = CdaToFhirMapper.map("samples/corpus/hl7-ccda-r21-ccd.xml", ccd);
+
+        // Deterministic across runs.
+        assertEquals(run1.bundleJson(), run2.bundleJson());
+
+        // Validate against HAPI FHIR R4.
+        assertValidFhirR4(run1.bundleJson());
+
+        JsonNode bundle = JSON.readTree(run1.bundleJson());
+        assertEquals("Bundle", bundle.get("resourceType").asText());
+        assertEquals("transaction", bundle.get("type").asText());
+
+        // Every entry has a deterministic UUID v5 urn:uuid fullUrl.
+        for (JsonNode entry : bundle.get("entry")) {
+            String fullUrl = entry.get("fullUrl").asText();
+            assertTrue(URN_UUID.matcher(fullUrl).matches(), "Expected UUID v5 urn:uuid, got: " + fullUrl);
+        }
+
+        LossReport loss = run1.lossReport();
+        assertEquals(1, loss.resourcesGenerated().get("Patient"));
+        assertTrue(loss.resourcesGenerated().get("Condition") >= 1);
+        assertTrue(loss.resourcesGenerated().get("AllergyIntolerance") >= 1);
+        assertTrue(loss.resourcesGenerated().get("MedicationStatement") >= 1);
+        assertEquals(1, loss.resourcesGenerated().get("Provenance"));
+
+        // Loss report explicitly marks conversion lossy and lists unmapped sections.
+        JsonNode lossJson = JSON.readTree(loss.toJson());
+        assertFalse(lossJson.get("summary").get("lossless").asBoolean());
+        assertTrue(loss.unmapped().stream().anyMatch(u -> u.cdaElement().contains("RESULTS")));
+        assertTrue(loss.unmapped().stream().anyMatch(u -> u.cdaElement().contains("VITAL SIGNS")));
+
+        // Provenance references ClinicalDocument.id and every mapped clinical resource.
+        JsonNode provenance = findByType(bundle, "Provenance");
+        assertEquals("source", provenance.get("entity").get(0).get("role").asText());
+        assertTrue(provenance.get("entity").get(0).get("what").get("display").asText()
+                .contains("2.16.840.1.113883.19.5.99999.1^TT988"));
+        assertEquals(bundle.get("entry").size() - 1, provenance.get("target").size());
+    }
+
+    @Test
+    void mapsOncCuresSummaryOfCareAndValidatesWithHapiFhir() throws Exception {
+        var extractor = new CdaClinicalExtractor();
+        CcdExtract ccd = extractor.extract(Path.of("samples/corpus/onc-cures-summary-of-care.xml"));
+        CdaToFhirMapper.MappingResult result = CdaToFhirMapper.map("samples/corpus/onc-cures-summary-of-care.xml", ccd);
+
+        assertValidFhirR4(result.bundleJson());
+        assertEquals(1, result.lossReport().resourcesGenerated().get("Patient"));
+        assertEquals(1, result.lossReport().resourcesGenerated().get("Provenance"));
+        assertTrue(result.lossReport().resourcesGenerated().get("Condition") >= 1);
+        assertTrue(result.lossReport().resourcesGenerated().get("AllergyIntolerance") >= 1);
+        assertTrue(result.lossReport().resourcesGenerated().get("MedicationStatement") >= 1);
+        assertTrue(result.lossReport().unmapped().size() >= 10);
+    }
+
+    @Test
+    void mapsSyntheticCcdWithEdgeCasesAndValidatesWithHapiFhir() throws Exception {
+        String xml = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <ClinicalDocument xmlns="urn:hl7-org:v3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+                  <id root="2.16.840.1.113883.19.5.1" extension="syn-ccd-42"/>
+                  <code code="34133-9" codeSystem="2.16.840.1.113883.6.1" displayName="CCD"/>
+                  <title>Synthetic CCD</title>
+                  <effectiveTime value="202612091430+0100"/>
+                  <recordTarget>
+                    <patientRole>
+                      <id root="2.16.840.1.113883.19.5.1" extension="pat-99"/>
+                      <addr>
+                        <streetAddressLine>Musterstrasse 1</streetAddressLine>
+                        <city>Vienna</city>
+                        <postalCode>1010</postalCode>
+                        <country>AT</country>
+                      </addr>
+                      <telecom use="HP" value="tel:+43-1-5550100"/>
+                      <telecom use="WP" value="mailto:max@example.org"/>
+                      <patient>
+                        <name><given>Max</given><family>Mustermann</family></name>
+                        <administrativeGenderCode code="M" codeSystem="2.16.840.1.113883.5.1"/>
+                        <birthTime value="19800512"/>
+                        <raceCode code="UNK" nullFlavor="UNK"/>
+                      </patient>
+                    </patientRole>
+                  </recordTarget>
+                  <author>
+                    <time value="20261209"/>
+                    <assignedAuthor>
+                      <id root="1.2.3"/>
+                      <assignedPerson><name><given>Anna</given><family>Berger</family></name></assignedPerson>
+                    </assignedAuthor>
+                  </author>
+                  <custodian><assignedCustodian><representedCustodianOrganization><id root="1.2.3"/></representedCustodianOrganization></assignedCustodian></custodian>
+                  <component><structuredBody>
+                    <component><section>
+                      <code code="11450-4" codeSystem="2.16.840.1.113883.6.1" displayName="Problems"/>
+                      <title>Problems</title>
+                      <text><content ID="p1">Asthma</content></text>
+                      <entry>
+                        <act classCode="ACT" moodCode="EVN">
+                          <statusCode code="completed"/>
+                          <entryRelationship typeCode="SUBJ">
+                            <observation classCode="OBS" moodCode="EVN">
+                              <id root="1.2.3" extension="prob-1"/>
+                              <text><reference value="#p1"/></text>
+                              <effectiveTime><low value="20200101"/><high value="20240601"/></effectiveTime>
+                              <value xsi:type="CD" code="195967001" codeSystem="2.16.840.1.113883.6.96" displayName="Asthma"/>
+                            </observation>
+                          </entryRelationship>
+                        </act>
+                      </entry>
+                      <entry>
+                        <observation classCode="OBS" moodCode="EVN">
+                          <id root="1.2.3" extension="prob-null"/>
+                          <value xsi:type="CD" nullFlavor="UNK"/>
+                        </observation>
+                      </entry>
+                    </section></component>
+                    <component><section>
+                      <code code="48765-2" codeSystem="2.16.840.1.113883.6.1" displayName="Allergies"/>
+                      <title>Allergies</title>
+                      <text><content ID="a1">Penicillin allergy</content></text>
+                      <entry>
+                        <observation classCode="OBS" moodCode="EVN">
+                          <id root="1.2.3" extension="alg-1"/>
+                          <statusCode code="active"/>
+                          <text><reference value="#a1"/></text>
+                          <value xsi:type="CD" code="416098002" codeSystem="2.16.840.1.113883.6.96" displayName="Drug allergy"/>
+                          <participant typeCode="CSM"><participantRole><playingEntity>
+                            <code code="7980" codeSystem="2.16.840.1.113883.6.88" displayName="Penicillin G"/>
+                          </playingEntity></participantRole></participant>
+                          <entryRelationship typeCode="MFST">
+                            <observation classCode="OBS" moodCode="EVN">
+                              <value xsi:type="CD" code="247472004" codeSystem="2.16.840.1.113883.6.96" displayName="Hives"/>
+                              <entryRelationship typeCode="SUBJ">
+                                <observation classCode="OBS" moodCode="EVN">
+                                  <code code="SEV" codeSystem="2.16.840.1.113883.5.4"/>
+                                  <value xsi:type="CD" code="6736007" codeSystem="2.16.840.1.113883.6.96" displayName="Moderate"/>
+                                </observation>
+                              </entryRelationship>
+                            </observation>
+                          </entryRelationship>
+                        </observation>
+                      </entry>
+                    </section></component>
+                    <component><section>
+                      <code code="10160-0" codeSystem="2.16.840.1.113883.6.1" displayName="Medications"/>
+                      <title>Medications</title>
+                      <text><content ID="m1">Amlodipine 5mg daily</content></text>
+                      <entry>
+                        <substanceAdministration classCode="SBADM" moodCode="EVN">
+                          <id root="1.2.3" extension="med-1"/>
+                          <text><reference value="#m1"/></text>
+                          <statusCode code="active"/>
+                          <effectiveTime><low value="20230101"/></effectiveTime>
+                          <routeCode code="C38288" codeSystem="2.16.840.1.113883.3.26.1.1" displayName="ORAL"/>
+                          <doseQuantity value="5" unit="mg"/>
+                          <consumable><manufacturedProduct><manufacturedMaterial>
+                            <code code="197361" codeSystem="2.16.840.1.113883.6.88" displayName="Amlodipine 5 MG Oral Tablet"/>
+                          </manufacturedMaterial></manufacturedProduct></consumable>
+                        </substanceAdministration>
+                      </entry>
+                    </section></component>
+                    <component><section>
+                      <code code="8716-3" codeSystem="2.16.840.1.113883.6.1" displayName="Vital signs"/>
+                      <title>Vital Signs</title>
+                      <text><paragraph>BP 120/80</paragraph></text>
+                    </section></component>
+                  </structuredBody></component>
+                </ClinicalDocument>
+                """;
+
+        var extractor = new CdaClinicalExtractor();
+        CcdExtract ccd = extractor.extract(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+        CdaToFhirMapper.MappingResult result = CdaToFhirMapper.map("synthetic-ccd.xml", ccd);
+
+        assertValidFhirR4(result.bundleJson());
+
+        JsonNode bundle = JSON.readTree(result.bundleJson());
+        JsonNode cond = findByType(bundle, "Condition");
+        assertEquals("resolved", cond.get("clinicalStatus").get("coding").get(0).get("code").asText());
+        assertEquals("2020-01-01", cond.get("onsetDateTime").asText());
+        assertEquals("2024-06-01", cond.get("abatementDateTime").asText());
+
+        JsonNode allergy = findByType(bundle, "AllergyIntolerance");
+        assertEquals("allergy", allergy.get("type").asText());
+        assertEquals("medication", allergy.get("category").get(0).asText());
+        assertEquals("moderate", allergy.get("reaction").get(0).get("severity").asText());
+
+        JsonNode med = findByType(bundle, "MedicationStatement");
+        assertEquals("active", med.get("status").asText());
+        assertEquals(5, med.get("dosage").get(0).get("doseAndRate").get(0).get("doseQuantity").get("value").asInt());
+
+        // Null-flavored problem observation & unmapped Vital Signs section & custodian header are in loss report.
+        assertTrue(result.lossReport().unmapped().stream().anyMatch(u -> u.reason().contains("nullFlavor")));
+        assertTrue(result.lossReport().unmapped().stream().anyMatch(u -> u.cdaElement().contains("Vital Signs")));
+        assertTrue(result.lossReport().unmapped().stream().anyMatch(u -> u.cdaElement().equals("Header/custodian")));
+        assertTrue(result.lossReport().toMarkdown().contains("This conversion is **lossy**"));
+    }
+
+    @Test
+    void cliMapSubcommandWritesBundleAndLossReportsAndHandlesErrors(@TempDir Path tempDir) throws Exception {
+        Path bundleOut = tempDir.resolve("bundle.json");
+        Path lossJson = tempDir.resolve("loss.json");
+        Path lossMd = tempDir.resolve("loss.md");
+
+        var outBytes = new ByteArrayOutputStream();
+        var errBytes = new ByteArrayOutputStream();
+        int code = Cli.run(new String[] {
+                "map", "samples/corpus/hl7-ccda-r21-ccd.xml",
+                "--out", bundleOut.toString(),
+                "--loss-report", lossJson.toString(),
+                "--loss-markdown", lossMd.toString()
+        }, new PrintStream(outBytes, true, StandardCharsets.UTF_8),
+                new PrintStream(errBytes, true, StandardCharsets.UTF_8));
+
+        assertEquals(Cli.EXIT_CLEAN, code, errBytes.toString(StandardCharsets.UTF_8));
+        assertTrue(Files.isRegularFile(bundleOut));
+        assertTrue(Files.isRegularFile(lossJson));
+        assertTrue(Files.isRegularFile(lossMd));
+        assertValidFhirR4(Files.readString(bundleOut));
+
+        // Missing --out exits 2.
+        assertEquals(Cli.EXIT_USAGE_OR_IO, Cli.run(
+                new String[] {"map", "samples/corpus/hl7-ccda-r21-ccd.xml"},
+                new PrintStream(new ByteArrayOutputStream()), new PrintStream(new ByteArrayOutputStream())));
+
+        // XXE payload exits 1.
+        Path xxe = tempDir.resolve("xxe.xml");
+        Files.writeString(xxe, "<!DOCTYPE x [<!ENTITY a 'b'>]><ClinicalDocument xmlns='urn:hl7-org:v3'/>",
+                StandardCharsets.UTF_8);
+        assertEquals(Cli.EXIT_FINDINGS, Cli.run(
+                new String[] {"map", xxe.toString(), "--out", tempDir.resolve("out.json").toString()},
+                new PrintStream(new ByteArrayOutputStream()), new PrintStream(new ByteArrayOutputStream())));
+    }
+
+    @Test
+    void extractorRejectsXxeAndOversizedStreams() {
+        var extractor = new CdaClinicalExtractor(128);
+        String xxe = "<!DOCTYPE foo [<!ENTITY a 'b'>]><ClinicalDocument xmlns='urn:hl7-org:v3'/>";
+        assertThrows(CdaParseException.class,
+                () -> extractor.extract(new ByteArrayInputStream(xxe.getBytes(StandardCharsets.UTF_8))));
+
+        String big = "<ClinicalDocument xmlns='urn:hl7-org:v3'>" + " ".repeat(256) + "</ClinicalDocument>";
+        assertThrows(CdaParseException.class,
+                () -> extractor.extract(new ByteArrayInputStream(big.getBytes(StandardCharsets.UTF_8))));
+    }
+
+    private static void assertValidFhirR4(String bundleJson) {
+        ValidationResult result = fhirValidator.validateWithResult(bundleJson);
+        List<SingleValidationMessage> errors = result.getMessages().stream()
+                .filter(m -> m.getSeverity().ordinal() >= ResultSeverityEnum.ERROR.ordinal())
+                .toList();
+        assertEquals(List.of(), errors, "HAPI FHIR R4 validation errors:\n" + errors);
+    }
+
+    private static JsonNode findByType(JsonNode bundle, String resourceType) {
+        for (JsonNode entry : bundle.get("entry")) {
+            JsonNode resource = entry.get("resource");
+            if (resourceType.equals(resource.get("resourceType").asText())) {
+                return resource;
+            }
+        }
+        throw new AssertionError("No resource of type " + resourceType + " found in Bundle");
+    }
+}
