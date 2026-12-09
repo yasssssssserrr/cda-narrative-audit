@@ -18,6 +18,10 @@ Output: a **FHIR R4 `Bundle`** with `type = "transaction"` (`POST` entries).
 | Vital Signs section | LOINC `8716-3` | `Observation` | `status`, `category` (`vital-signs`), `code`, `subject`, `effectiveDateTime`, `valueQuantity`/`valueString`, `interpretation` |
 | Results / Labs section | LOINC `30954-2` | `Observation` | `status`, `category` (`laboratory`), `code`, `subject`, `effectiveDateTime`, `valueQuantity`/`valueCodeableConcept`/`valueString`, `interpretation`, `referenceRange` |
 | Procedures section | LOINC `47519-4` | `Procedure` | `status`, `code` (+ `#ref` text), `subject`, `performedDateTime`/`performedPeriod`, `bodySite` |
+| Encounters section | LOINC `46240-8` | `Encounter` | `status`, `class` (`AMB`), `type` (+ `#ref` text), `subject`, `period` |
+| Social History section | LOINC `29762-2` | `Observation` | `status`, `category` (`social-history`), `code`, `subject`, `effectiveDateTime`, `valueCodeableConcept`/`valueQuantity`/`valueString` |
+| Family History section | LOINC `10157-6` | `FamilyMemberHistory` | `status`, `patient`, `relationship`, `condition[].code` |
+| Plan of Treatment / Care Plan | LOINC `18776-5` | `CarePlan` | `status` (`active`), `intent` (`plan`), `title`, `subject`, `activity[].detail` (`code`, `status`) |
 | Document provenance | `/ClinicalDocument/id`, `/ClinicalDocument/effectiveTime`, `/ClinicalDocument/author` | `Provenance` | `target[]` (all mapped clinical resources), `recorded`, `agent[]` (CDA authors + assembler), `entity[0]` (`role = "source"`, `what.identifier` = `ClinicalDocument.id`) |
 
 ## Deterministic `urn:uuid` identifiers
@@ -41,7 +45,7 @@ Every run produces a `LossReport` (`schemaVersion: "1.0"`, `summary.lossless: fa
 
 `CdaToFhirMapperTest` validates generated transaction Bundles offline against the HAPI FHIR R4 `FhirInstanceValidator` (with `DefaultProfileValidationSupport`, `CommonCodeSystemsTerminologyService`, `InMemoryTerminologyServerValidationSupport`, and `UnknownCodeSystemWarningValidationSupport` so unbundled external code systems such as SNOMED CT, LOINC, RxNorm, CVX, and ATC produce warnings while all FHIR R4 structural profiles, cardinalities, invariants such as `con-3`/`con-4`/`ait-1`/`bdl-*`, and core ValueSet bindings are enforced as errors). Zero validation errors are required on:
 
-- `samples/corpus/hl7-ccda-r21-ccd.xml` (33 resources: 1 Patient, 3 AllergyIntolerance, 5 Immunization, 2 MedicationStatement, 4 Condition, 3 Procedure, 14 Observation, 1 Provenance)
-- `samples/corpus/onc-cures-summary-of-care.xml` (all 8 resource types, 0 errors)
+- `samples/corpus/hl7-ccda-r21-ccd.xml` (39 resources: 1 Patient, 3 AllergyIntolerance, 1 Encounter, 1 FamilyMemberHistory, 5 Immunization, 2 MedicationStatement, 1 CarePlan, 4 Condition, 3 Procedure, 17 Observation, 1 Provenance)
+- `samples/corpus/onc-cures-summary-of-care.xml` (all mapped clinical sections, 0 errors)
 - `samples/synthetic/elga-eimpfpass-synthetic.xml` (Austrian ELGA e-Impfpass: 1 Patient, 1 Immunization, 1 Provenance, 0 errors)
 - Synthetic CCD covering edge cases (`nullFlavor` skipping, resolved conditions, reactions with severity, dosages, and unmapped sections).

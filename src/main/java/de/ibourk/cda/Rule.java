@@ -23,8 +23,18 @@ public enum Rule {
             "Section contains entries but has missing or empty narrative text"),
     CDA_N009("CDA-N009", Severity.WARNING, "NarrativeCodeTextMismatch",
             "Coded element originalText reference shares no clinical terms with its @displayName"),
+    CDA_N010("CDA-N010", Severity.WARNING, "CrossSectionReference",
+            "Entry reference resolves to a narrative ID in a different section"),
     CDA_T001("CDA-T001", Severity.WARNING, "InvalidCodeSyntax",
             "Coded element fails offline syntax or check-digit validation for its codeSystem"),
+    CDA_T002("CDA-T002", Severity.ERROR, "UnknownTerminologyCode",
+            "Coded element code was rejected by the configured terminology source"),
+    CDA_T003("CDA-T003", Severity.WARNING, "DisplayNameMismatch",
+            "Coded element @displayName does not match the configured terminology source"),
+    CDA_T004("CDA-T004", Severity.INFO, "TerminologyNotChecked",
+            "Code system could not be checked by the configured terminology source"),
+    CDA_X001("CDA-X001", Severity.ERROR, "XsdValidationError",
+            "Document failed XML Schema (XSD) validation"),
     CDA_P001("CDA-P001", Severity.ERROR, "InvalidCdaInput",
             "Input could not be parsed as a valid HL7 CDA document");
 

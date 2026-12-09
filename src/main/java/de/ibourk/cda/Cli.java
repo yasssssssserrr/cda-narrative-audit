@@ -34,7 +34,8 @@ public final class Cli {
     private static final String USAGE =
             "usage:\n"
                     + "  cda-audit audit <file-or-folder>... [--json <file>] [--sarif <file>] "
-                    + "[--markdown <file>] [--html <file>] [--fail-on error|warning]\n"
+                    + "[--markdown <file>] [--html <file>] [--xsd <schema.xsd>] "
+                    + "[--terminology <codes.json>] [--tx-server <url>] [--fail-on error|warning]\n"
                     + "  cda-audit map <cda.xml> --out <bundle.json> [--loss-report <loss.json>] "
                     + "[--loss-markdown <loss.md>] [--loss-html <loss.html>]";
 
@@ -69,6 +70,9 @@ public final class Cli {
         Path sarifOut = null;
         Path markdownOut = null;
         Path htmlOut = null;
+        Path xsdPath = null;
+        Path terminologyPath = null;
+        String txServer = System.getenv("CDA_TX_SERVER");
         Severity failOn = Severity.ERROR;
 
         for (int i = 1; i < args.length; i++) {
@@ -101,6 +105,24 @@ public final class Cli {
                         return usage(err, "--html needs a file path");
                     }
                     htmlOut = Path.of(args[i]);
+                }
+                case "--xsd" -> {
+                    if (++i == args.length) {
+                        return usage(err, "--xsd needs a schema file path");
+                    }
+                    xsdPath = Path.of(args[i]);
+                }
+                case "--terminology" -> {
+                    if (++i == args.length) {
+                        return usage(err, "--terminology needs a JSON file path");
+                    }
+                    terminologyPath = Path.of(args[i]);
+                }
+                case "--tx-server" -> {
+                    if (++i == args.length) {
+                        return usage(err, "--tx-server needs a base URL");
+                    }
+                    txServer = args[i];
                 }
                 case "--fail-on" -> {
                     if (++i == args.length) {
@@ -137,10 +159,41 @@ public final class Cli {
             return usage(err, "no .xml files found in given folder(s)");
         }
 
+        XsdValidator xsdValidator = null;
+        if (xsdPath != null) {
+            if (!Files.isRegularFile(xsdPath)) {
+                err.println("XSD schema file not found: " + xsdPath);
+                return EXIT_USAGE_OR_IO;
+            }
+            try {
+                xsdValidator = new XsdValidator(xsdPath);
+            } catch (Exception e) {
+                err.println("cannot load XSD schema " + xsdPath + ": " + e.getMessage());
+                return EXIT_USAGE_OR_IO;
+            }
+        }
+
+        TerminologyChecker txChecker = null;
+        if (terminologyPath != null) {
+            if (!Files.isRegularFile(terminologyPath)) {
+                err.println("terminology file not found: " + terminologyPath);
+                return EXIT_USAGE_OR_IO;
+            }
+            try {
+                txChecker = TerminologyChecker.fromJsonFile(terminologyPath);
+            } catch (IOException e) {
+                err.println("cannot load terminology file " + terminologyPath + ": " + e.getMessage());
+                return EXIT_USAGE_OR_IO;
+            }
+        }
+        if (txServer != null && !txServer.isBlank()) {
+            txChecker = TerminologyChecker.chain(txChecker, TerminologyChecker.fromFhirTxServer(txServer));
+        }
+
         Severity threshold = failOn;
         List<DocumentReport> reports = new ArrayList<>(files.size());
         for (Path file : files) {
-            DocumentReport report = auditFile(parser, file);
+            DocumentReport report = auditFile(parser, file, xsdValidator, txChecker);
             reports.add(report);
             printReport(report, threshold, out);
         }
@@ -263,11 +316,13 @@ public final class Cli {
         return EXIT_CLEAN;
     }
 
-    private static DocumentReport auditFile(CdaXmlParser parser, Path file) {
+    private static DocumentReport auditFile(
+            CdaXmlParser parser, Path file, XsdValidator xsdValidator, TerminologyChecker txChecker) {
         String label = file.toString().replace('\\', '/');
         try {
             ParsedDocument parsed = parser.parse(file);
-            return CdaAuditor.audit(label, parsed);
+            List<Finding> xsdFindings = xsdValidator != null ? xsdValidator.validate(file) : List.of();
+            return CdaAuditor.audit(label, parsed, txChecker, xsdFindings);
         } catch (CdaParseException e) {
             return CdaAuditor.parseFailure(label, e.getMessage(), e.line());
         } catch (IOException e) {

@@ -195,7 +195,9 @@ public final class CdaXmlParser {
                             int attrIdx = findAttributeIndex(reader, "value");
                             boolean hasValueAttr = attrIdx >= 0;
                             String rawValue = hasValueAttr ? reader.getAttributeValue(attrIdx) : null;
-                            entryReferences.add(new ParsedDocument.EntryReference(rawValue, hasValueAttr, xpath, line));
+                            String currentSectionXpath = sectionStack.isEmpty() ? null : sectionStack.peek().xpath;
+                            entryReferences.add(new ParsedDocument.EntryReference(
+                                    rawValue, hasValueAttr, currentSectionXpath, xpath, line));
                             if (!statementStack.isEmpty()) {
                                 statementStack.peek().hasNarrativeReference = true;
                             }
@@ -244,7 +246,9 @@ public final class CdaXmlParser {
                     String idAttr = reader.getAttributeValue(null, "ID");
                     if (idAttr != null && !idAttr.isEmpty()) {
                         boolean inNarrative = narrativeDepth > 0;
-                        idDefinitions.add(new ParsedDocument.IdDefinition(idAttr, inNarrative, xpath, line));
+                        String currentSectionXpath = sectionStack.isEmpty() ? null : sectionStack.peek().xpath;
+                        idDefinitions.add(new ParsedDocument.IdDefinition(
+                                idAttr, inNarrative, currentSectionXpath, xpath, line));
                         if (inNarrative) {
                             narrativeCaptureStack.push(new NarrativeIdCapture(idAttr));
                             startedNarrativeIdCapture = true;

@@ -8,7 +8,7 @@ Expected findings for all files below are asserted in [`CorpusRegressionTest.jav
 
 | Local file | Source | License (verified) | Expected findings |
 |---|---|---|---|
-| `hl7-ccda-r21-ccd.xml` | [`HL7/C-CDA-Examples`](https://github.com/HL7/C-CDA-Examples/blob/master/Documents/CCD/CCD%201/CCD.XML) (`Documents/CCD/CCD 1/CCD.XML`) | **CC0-1.0 Universal** | 8 errors (`CDA-N001`: 8), 14 warnings (`CDA-N007`: 13, `CDA-N009`: 1), 68 info (`CDA-N005`: 28, `CDA-N006`: 40); score `0/100` |
+| `hl7-ccda-r21-ccd.xml` | [`HL7/C-CDA-Examples`](https://github.com/HL7/C-CDA-Examples/blob/master/Documents/CCD/CCD%201/CCD.XML) (`Documents/CCD/CCD 1/CCD.XML`) | **CC0-1.0 Universal** | 8 errors (`CDA-N001`: 8), 15 warnings (`CDA-N007`: 13, `CDA-N009`: 1, `CDA-N010`: 1), 68 info (`CDA-N005`: 28, `CDA-N006`: 40); score `0/100` |
 | `hl7-ccda-r21-consultation-note.xml` | [`HL7/C-CDA-Examples`](https://github.com/HL7/C-CDA-Examples/blob/master/Documents/Consultation%20Note/Consultation_Note.xml) | **CC0-1.0 Universal** | 5 errors (`CDA-N001`: 5), 8 warnings (`CDA-N007`: 8), 55 info (`CDA-N005`: 22, `CDA-N006`: 33); score `0/100` |
 | `hl7-ccda-r21-discharge-summary.xml` | [`HL7/C-CDA-Examples`](https://github.com/HL7/C-CDA-Examples/blob/master/Documents/Discharge%20Summary/Discharge_Summary.xml) | **CC0-1.0 Universal** | 0 errors, 20 warnings (`CDA-N002`: 1, `CDA-N007`: 17, `CDA-T001`: 2), 10 info (`CDA-N005`: 4, `CDA-N006`: 6); score `0/100` (`PASS` at `--fail-on error`) |
 | `hl7-ccda-r21-progress-note.xml` | [`HL7/C-CDA-Examples`](https://github.com/HL7/C-CDA-Examples/blob/master/Documents/Progress%20Note/Progress_Note.xml) | **CC0-1.0 Universal** | 5 errors (`CDA-N001`: 5), 7 warnings (`CDA-N007`: 7), 45 info (`CDA-N005`: 22, `CDA-N006`: 23); score `0/100` |

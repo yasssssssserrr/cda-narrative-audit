@@ -25,14 +25,15 @@ class CorpusRegressionTest {
         DocumentReport report = auditFile("samples/corpus/hl7-ccda-r21-ccd.xml");
         assertEquals("2.16.840.1.113883.19.5.99999.1^TT988", report.documentId());
         assertEquals(8L, report.errorCount());
-        assertEquals(14L, report.warningCount());
+        assertEquals(15L, report.warningCount());
         assertEquals(68L, report.infoCount());
         assertEquals(Map.of(
                 "CDA-N001", 8L,
                 "CDA-N005", 28L,
                 "CDA-N006", 40L,
                 "CDA-N007", 13L,
-                "CDA-N009", 1L), report.countsByRule());
+                "CDA-N009", 1L,
+                "CDA-N010", 1L), report.countsByRule());
         assertEquals(0, report.score());
     }
 

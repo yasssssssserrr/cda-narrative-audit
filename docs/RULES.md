@@ -80,6 +80,13 @@ score = max(0, 100 - 15 * errors - 5 * warnings)
 - **What it checks:** On an English or unspecified-language CDA document, a coded element with a non-blank `@displayName` and a direct `<originalText><reference value="#id"/></originalText>` points to a short narrative fragment (`<= 160` characters) that shares zero clinical tokens (case-insensitive, stopword-filtered, simple plural and prefix-stem aware) with `@displayName`. Non-English documents (for example `languageCode="de-AT"` in Austrian ELGA) are skipped because local-language narratives legitimately pair with English international code display names.
 - **Spec basis:** Heuristic (not a normative CDA R2 constraint, hence `warning`). Catches obvious pointer drift such as linking a stent-placement code to a `"Colonic polypectomy"` narrative anchor without claiming full clinical NLP understanding.
 
+## CDA-N010
+
+- **Name:** `CrossSectionReference`
+- **Severity:** `warning`
+- **What it checks:** An entry's `<text><reference value="#id"/>` or `<originalText><reference value="#id"/>` resolves to a narrative `ID` located in a **different `<section>`** than the entry itself.
+- **Spec basis:** Heuristic / C-CDA R2.1 best practice (entries normally reference narrative text inside the same section; cross-section pointers frequently indicate copy-paste drift, such as a Medical Equipment entry pointing to a Procedures anchor). Reported as `warning` for human review.
+
 ## CDA-T001
 
 - **Name:** `InvalidCodeSyntax`
@@ -92,6 +99,34 @@ score = max(0, 100 - 15 * errors - 5 * warnings)
   - **RxNorm** (`2.16.840.1.113883.6.88`): numeric RxCUI syntax.
   - **CVX** (`2.16.840.1.113883.12.292`): 1–4 digit vaccine code syntax.
 - **Spec basis:** Published identifier syntax and check-digit specifications of LOINC, SNOMED International, WHO ICD-10/ATC, NLM RxNorm, and CDC CVX. Catches cross-system mistakes (for example a LOINC code placed under the SNOMED CT OID) and typos offline without requiring a licensed terminology database; a syntactically valid code that does not exist in a release still passes.
+
+## CDA-T002
+
+- **Name:** `UnknownTerminologyCode`
+- **Severity:** `error`
+- **What it checks:** Only active when `--terminology <file.json>` or `--tx-server <url>` is configured. Emitted when a coded element's `@code` is rejected as unknown by the configured local terminology dictionary or FHIR R4 `CodeSystem/$validate-code` server.
+- **Spec basis:** Configured terminology validation (opt-in; never sends codes over the network unless `--tx-server` is explicitly passed).
+
+## CDA-T003
+
+- **Name:** `DisplayNameMismatch`
+- **Severity:** `warning`
+- **What it checks:** Only active when `--terminology <file.json>` or `--tx-server <url>` is configured. Emitted when `@code` exists, `@displayName` is present, and `@displayName` differs (case-insensitively) from the preferred display returned by the terminology source.
+- **Spec basis:** HL7 CDA R2 / C-CDA R2.1 display-name alignment best practice.
+
+## CDA-T004
+
+- **Name:** `TerminologyNotChecked`
+- **Severity:** `info`
+- **What it checks:** Only active when `--terminology <file.json>` or `--tx-server <url>` is configured. Emitted once per unchecked code system per document when the configured source does not contain that code system or is unreachable, so unchecked codes are never silently treated as verified.
+- **Spec basis:** Explicit transparency rule.
+
+## CDA-X001
+
+- **Name:** `XsdValidationError`
+- **Severity:** `error`
+- **What it checks:** Only active when `--xsd <schema.xsd>` is passed. Validates the document against the user-supplied XML Schema (for example a locally licensed CDA R2, C-CDA SDTC, or ELGA XSD) with `FEATURE_SECURE_PROCESSING` enabled and remote schema fetching blocked.
+- **Spec basis:** W3C XML Schema 1.0 / user-supplied CDA XSD.
 
 ## CDA-P001
 

@@ -19,11 +19,11 @@ public record ParsedDocument(
         List<SectionInfo> sections) {
 
     /** An XML element carrying an {@code ID} attribute. */
-    public record IdDefinition(String id, boolean inNarrative, String xpath, int line) {
+    public record IdDefinition(String id, boolean inNarrative, String sectionXpath, String xpath, int line) {
     }
 
     /** A {@code reference} element inside an entry's {@code text} or {@code originalText}. */
-    public record EntryReference(String rawValue, boolean hasValueAttribute, String xpath, int line) {
+    public record EntryReference(String rawValue, boolean hasValueAttribute, String sectionXpath, String xpath, int line) {
     }
 
     /** Direct {@code originalText/reference} link on a coded element with a {@code @displayName}. */

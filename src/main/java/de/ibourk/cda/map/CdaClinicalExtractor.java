@@ -38,6 +38,10 @@ public final class CdaClinicalExtractor {
     public static final String LOINC_VITAL_SIGNS = "8716-3";
     public static final String LOINC_RESULTS = "30954-2";
     public static final String LOINC_PROCEDURES = "47519-4";
+    public static final String LOINC_ENCOUNTERS = "46240-8";
+    public static final String LOINC_SOCIAL_HISTORY = "29762-2";
+    public static final String LOINC_FAMILY_HISTORY = "10157-6";
+    public static final String LOINC_CARE_PLAN = "18776-5";
 
     private static final Set<String> MAPPED_HEADER_ELEMENTS = Set.of(
             "realmCode", "typeId", "templateId", "id", "code", "title", "effectiveTime",
@@ -279,14 +283,21 @@ public final class CdaClinicalExtractor {
             List<CcdExtract.ImmunizationData> immunizations = LOINC_IMMUNIZATIONS.equals(loinc)
                     ? extractImmunizations(entries) : List.of();
             List<CcdExtract.ObservationData> observations =
-                    (LOINC_VITAL_SIGNS.equals(loinc) || LOINC_RESULTS.equals(loinc))
+                    (LOINC_VITAL_SIGNS.equals(loinc) || LOINC_RESULTS.equals(loinc) || LOINC_SOCIAL_HISTORY.equals(loinc))
                     ? extractObservations(entries) : List.of();
             List<CcdExtract.ProcedureData> procedures = LOINC_PROCEDURES.equals(loinc)
                     ? extractProcedures(entries) : List.of();
+            List<CcdExtract.EncounterData> encounters = LOINC_ENCOUNTERS.equals(loinc)
+                    ? extractEncounters(entries) : List.of();
+            List<CcdExtract.FamilyHistoryData> familyHistories = LOINC_FAMILY_HISTORY.equals(loinc)
+                    ? extractFamilyHistories(entries) : List.of();
+            List<CcdExtract.CarePlanActivityData> carePlanActivities = LOINC_CARE_PLAN.equals(loinc)
+                    ? extractCarePlanActivities(entries) : List.of();
 
             result.add(new CcdExtract.SectionData(
                     loinc, title, xpathOf(section), entries.size(),
-                    problems, allergies, medications, immunizations, observations, procedures));
+                    problems, allergies, medications, immunizations, observations, procedures,
+                    encounters, familyHistories, carePlanActivities));
         }
         return List.copyOf(result);
     }
@@ -732,6 +743,121 @@ public final class CdaClinicalExtractor {
                     List.copyOf(unmapped)));
         }
         return List.copyOf(procs);
+    }
+
+    private static List<CcdExtract.EncounterData> extractEncounters(List<Element> entries) {
+        var list = new ArrayList<CcdExtract.EncounterData>();
+        for (Element entry : entries) {
+            Element enc = firstChild(entry, "encounter");
+            if (enc == null) {
+                continue;
+            }
+            Element codeEl = firstChild(enc, "code");
+            CcdExtract.CodingData code = codingOf(codeEl);
+            String ref = referenceOf(firstChild(enc, "text"));
+            if (ref == null && codeEl != null) {
+                ref = referenceOf(firstChild(codeEl, "originalText"));
+            }
+            Element eff = firstChild(enc, "effectiveTime");
+            String start = eff != null ? attr(firstChild(eff, "low"), "value") : null;
+            String end = eff != null ? attr(firstChild(eff, "high"), "value") : null;
+            String point = eff != null ? attr(eff, "value") : null;
+
+            var unmapped = new ArrayList<String>();
+            for (Element child : directChildElements(enc)) {
+                String n = child.getLocalName();
+                if (!Set.of("templateId", "id", "code", "text", "statusCode", "effectiveTime").contains(n)) {
+                    unmapped.add(n);
+                }
+            }
+            list.add(new CcdExtract.EncounterData(
+                    idStringOf(firstChild(enc, "id")),
+                    xpathOf(enc),
+                    statusCodeOf(enc),
+                    code,
+                    ref,
+                    start,
+                    end,
+                    point,
+                    List.copyOf(unmapped)));
+        }
+        return List.copyOf(list);
+    }
+
+    private static List<CcdExtract.FamilyHistoryData> extractFamilyHistories(List<Element> entries) {
+        var list = new ArrayList<CcdExtract.FamilyHistoryData>();
+        for (Element entry : entries) {
+            Element org = firstChild(entry, "organizer");
+            if (org == null) {
+                continue;
+            }
+            Element subj = firstChild(org, "subject");
+            Element relSubj = subj != null ? firstChild(subj, "relatedSubject") : null;
+            CcdExtract.CodingData relCode = relSubj != null ? codingOf(firstChild(relSubj, "code")) : null;
+
+            var conditions = new ArrayList<CcdExtract.FamilyConditionData>();
+            for (Element comp : directChildren(org, "component")) {
+                Element obs = firstChild(comp, "observation");
+                if (obs == null) {
+                    continue;
+                }
+                Element val = firstChild(obs, "value");
+                CcdExtract.CodingData condCode = codingOf(val);
+                String ref = referenceOf(firstChild(obs, "text"));
+                if (ref == null && val != null) {
+                    ref = referenceOf(firstChild(val, "originalText"));
+                }
+                if ((condCode != null && condCode.isUsable()) || ref != null) {
+                    conditions.add(new CcdExtract.FamilyConditionData(condCode, ref));
+                }
+            }
+
+            var unmapped = new ArrayList<String>();
+            for (Element child : directChildElements(org)) {
+                String n = child.getLocalName();
+                if (!Set.of("templateId", "id", "statusCode", "subject", "component").contains(n)) {
+                    unmapped.add(n);
+                }
+            }
+            list.add(new CcdExtract.FamilyHistoryData(
+                    idStringOf(firstChild(org, "id")),
+                    xpathOf(org),
+                    statusCodeOf(org),
+                    relCode,
+                    List.copyOf(conditions),
+                    List.copyOf(unmapped)));
+        }
+        return List.copyOf(list);
+    }
+
+    private static List<CcdExtract.CarePlanActivityData> extractCarePlanActivities(List<Element> entries) {
+        var list = new ArrayList<CcdExtract.CarePlanActivityData>();
+        for (Element entry : entries) {
+            Element act = null;
+            for (String tag : List.of("observation", "act", "procedure", "encounter", "substanceAdministration", "supply")) {
+                act = firstChild(entry, tag);
+                if (act != null) {
+                    break;
+                }
+            }
+            if (act == null) {
+                continue;
+            }
+            Element codeEl = firstChild(act, "code");
+            CcdExtract.CodingData code = codingOf(codeEl);
+            String ref = referenceOf(firstChild(act, "text"));
+            if (ref == null && codeEl != null) {
+                ref = referenceOf(firstChild(codeEl, "originalText"));
+            }
+            list.add(new CcdExtract.CarePlanActivityData(
+                    idStringOf(firstChild(act, "id")),
+                    xpathOf(act),
+                    attr(act, "moodCode"),
+                    statusCodeOf(act),
+                    code,
+                    ref));
+        }
+        return List.copyOf(list);
     }
 
     private static Document parseHardenedDom(byte[] bytes) throws CdaParseException {

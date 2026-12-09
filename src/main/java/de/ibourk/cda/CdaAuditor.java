@@ -38,7 +38,15 @@ public final class CdaAuditor {
     }
 
     public static DocumentReport audit(String fileLabel, ParsedDocument doc) {
+        return audit(fileLabel, doc, null, List.of());
+    }
+
+    public static DocumentReport audit(
+            String fileLabel, ParsedDocument doc, TerminologyChecker txChecker, List<Finding> extraFindings) {
         var findings = new ArrayList<Finding>();
+        if (extraFindings != null) {
+            findings.addAll(extraFindings);
+        }
 
         // Index all ID definitions and detect duplicates (CDA-N004).
         Map<String, ParsedDocument.IdDefinition> firstById = new HashMap<>();
@@ -105,6 +113,17 @@ public final class CdaAuditor {
                         ref.line(),
                         "Reference '#%s' targets element outside section/text (line %d, %s)".formatted(
                                 targetId, target.line(), target.xpath())));
+            } else {
+                ParsedDocument.IdDefinition target = firstById.get(targetId);
+                if (ref.sectionXpath() != null && target != null && target.sectionXpath() != null
+                        && !ref.sectionXpath().equals(target.sectionXpath())) {
+                    findings.add(new Finding(
+                            Rule.CDA_N010,
+                            ref.xpath(),
+                            ref.line(),
+                            "Cross-section reference '#%s': entry is in %s but target ID is in %s (line %d) — review alignment"
+                                    .formatted(targetId, ref.sectionXpath(), target.sectionXpath(), target.line())));
+                }
             }
         }
 
@@ -132,7 +151,8 @@ public final class CdaAuditor {
             }
         }
 
-        // Missing @displayName (CDA-N007) and offline code syntax/check-digit check (CDA-T001), respecting @nullFlavor.
+        // Missing @displayName (CDA-N007), offline code syntax (CDA-T001), and optional terminology validation (CDA-T002..T004).
+        Set<String> reportedUnavailableSystems = new HashSet<>();
         for (ParsedDocument.CodedElement coded : doc.codedElements()) {
             if (coded.hasNullFlavor()) {
                 continue;
@@ -152,6 +172,35 @@ public final class CdaAuditor {
                         coded.xpath(),
                         coded.line(),
                         "<%s>: %s".formatted(coded.elementName(), syntaxProblem.get())));
+            }
+            if (txChecker != null && coded.codeSystem() != null && !coded.codeSystem().isBlank()) {
+                TerminologyChecker.Result tx = txChecker.check(coded.codeSystem(), coded.code(), coded.displayName());
+                switch (tx.status()) {
+                    case UNKNOWN_CODE -> findings.add(new Finding(
+                            Rule.CDA_T002,
+                            coded.xpath(),
+                            coded.line(),
+                            "<%s code=\"%s\">: %s".formatted(coded.elementName(), coded.code(), tx.detail())));
+                    case DISPLAY_MISMATCH -> findings.add(new Finding(
+                            Rule.CDA_T003,
+                            coded.xpath(),
+                            coded.line(),
+                            "<%s code=\"%s\"> @displayName \"%s\" differs from preferred \"%s\""
+                                    .formatted(coded.elementName(), coded.code(), coded.displayName(), tx.detail())));
+                    case UNAVAILABLE -> {
+                        if (reportedUnavailableSystems.add(coded.codeSystem())) {
+                            findings.add(new Finding(
+                                    Rule.CDA_T004,
+                                    coded.xpath(),
+                                    coded.line(),
+                                    "Terminology not checked for system '%s': %s"
+                                            .formatted(coded.codeSystem(), tx.detail())));
+                        }
+                    }
+                    case VALID -> {
+                        // Validated cleanly.
+                    }
+                }
             }
         }
 

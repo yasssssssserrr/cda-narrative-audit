@@ -76,7 +76,10 @@ public record CcdExtract(
             List<MedicationData> medications,
             List<ImmunizationData> immunizations,
             List<ObservationData> observations,
-            List<ProcedureData> procedures) {
+            List<ProcedureData> procedures,
+            List<EncounterData> encounters,
+            List<FamilyHistoryData> familyHistories,
+            List<CarePlanActivityData> carePlanActivities) {
     }
 
     public record ProblemData(
@@ -169,5 +172,38 @@ public record CcdExtract(
             String performedPoint,
             CodingData bodySiteCode,
             List<String> unmappedSubElements) {
+    }
+
+    public record EncounterData(
+            String elementId,
+            String xpath,
+            String statusCode,
+            CodingData code,
+            String narrativeRef,
+            String startTime,
+            String endTime,
+            String pointTime,
+            List<String> unmappedSubElements) {
+    }
+
+    public record FamilyConditionData(CodingData code, String narrativeRef) {
+    }
+
+    public record FamilyHistoryData(
+            String elementId,
+            String xpath,
+            String statusCode,
+            CodingData relationshipCode,
+            List<FamilyConditionData> conditions,
+            List<String> unmappedSubElements) {
+    }
+
+    public record CarePlanActivityData(
+            String elementId,
+            String xpath,
+            String moodCode,
+            String statusCode,
+            CodingData code,
+            String narrativeRef) {
     }
 }

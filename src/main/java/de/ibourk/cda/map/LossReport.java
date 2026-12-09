@@ -61,8 +61,8 @@ public record LossReport(
     public String toMarkdown() {
         var md = new StringBuilder("## CDA to FHIR R4 Mapping Loss Report\n\n");
         md.append("> This conversion is **lossy**. Mapped resources: `Patient`, `Condition` (Problems), `AllergyIntolerance` (Allergies), ")
-                .append("`MedicationStatement` (Medications), `Immunization` (Immunizations), `Observation` (Vital Signs &amp; Results), ")
-                .append("`Procedure` (Procedures), and `Provenance`.\n\n");
+                .append("`MedicationStatement` (Medications), `Immunization` (Immunizations), `Observation` (Vital Signs, Results, Social History), ")
+                .append("`Procedure` (Procedures), `Encounter` (Encounters), `FamilyMemberHistory` (Family History), `CarePlan` (Plan of Treatment), and `Provenance`.\n\n");
         md.append("- **Source:** `").append(escape(sourceFile)).append("`\n");
         md.append("- **Document ID:** `").append(escape(documentId)).append("`\n");
         md.append("- **Mapped items:** ").append(mapped.size()).append('\n');
