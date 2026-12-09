@@ -66,6 +66,11 @@ public interface TerminologyChecker {
             case CodeSyntax.OID_ICD10_WHO -> "http://hl7.org/fhir/sid/icd-10";
             case CodeSyntax.OID_ICD10_GM -> "http://fhir.de/CodeSystem/bfarm/icd-10-gm";
             case CodeSyntax.OID_ATC -> "http://www.whocc.no/atc";
+            case "2.16.840.1.113883.5.25" -> "http://terminology.hl7.org/CodeSystem/v3-Confidentiality";
+            case "2.16.840.1.113883.5.1" -> "http://terminology.hl7.org/CodeSystem/v3-AdministrativeGender";
+            case "2.16.840.1.113883.5.111" -> "http://terminology.hl7.org/CodeSystem/v3-RoleCode";
+            case "2.16.840.1.113883.5.4", "2.16.840.1.113883.5.6" ->
+                    "http://terminology.hl7.org/CodeSystem/v3-ActCode";
             default -> oidOrUri.contains(":") ? oidOrUri.trim() : "urn:oid:" + oidOrUri.trim();
         };
     }
@@ -213,9 +218,15 @@ public interface TerminologyChecker {
                 return Result.unavailable("Terminology server response omitted boolean 'result'");
             }
             if (!valid) {
-                // If the server explicitly states the code system is unknown, report UNAVAILABLE rather than UNKNOWN_CODE.
-                if (message != null && message.toLowerCase().contains("unknown code system")) {
+                String lowerMsg = message == null ? "" : message.toLowerCase();
+                // Servers like tx.fhir.org report missing CodeSystem definitions with result=false.
+                if (lowerMsg.contains("unknown code system")
+                        || (lowerMsg.contains("definition for codesystem") && lowerMsg.contains("could not be found"))) {
                     return Result.unavailable(message);
+                }
+                // tx.fhir.org also returns result=false with "Wrong Display Name ..." when only @displayName differs.
+                if (lowerMsg.contains("wrong display name")) {
+                    return Result.displayMismatch(preferredDisplay != null ? preferredDisplay.trim() : message);
                 }
                 return Result.unknownCode(message != null && !message.isBlank()
                         ? message

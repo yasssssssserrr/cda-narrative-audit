@@ -34,7 +34,7 @@ public final class Cli {
     private static final String USAGE =
             "usage:\n"
                     + "  cda-audit audit <file-or-folder>... [--json <file>] [--sarif <file>] "
-                    + "[--markdown <file>] [--html <file>] [--xsd <schema.xsd>] "
+                    + "[--markdown <file>] [--html <file>] [--xsd <schema.xsd>] [--schematron <rules.sch>] "
                     + "[--terminology <codes.json>] [--tx-server <url>] [--fail-on error|warning]\n"
                     + "  cda-audit map <cda.xml> --out <bundle.json> [--loss-report <loss.json>] "
                     + "[--loss-markdown <loss.md>] [--loss-html <loss.html>]";
@@ -71,6 +71,7 @@ public final class Cli {
         Path markdownOut = null;
         Path htmlOut = null;
         Path xsdPath = null;
+        Path schPath = null;
         Path terminologyPath = null;
         String txServer = System.getenv("CDA_TX_SERVER");
         Severity failOn = Severity.ERROR;
@@ -111,6 +112,12 @@ public final class Cli {
                         return usage(err, "--xsd needs a schema file path");
                     }
                     xsdPath = Path.of(args[i]);
+                }
+                case "--schematron" -> {
+                    if (++i == args.length) {
+                        return usage(err, "--schematron needs a .sch file path");
+                    }
+                    schPath = Path.of(args[i]);
                 }
                 case "--terminology" -> {
                     if (++i == args.length) {
@@ -173,6 +180,20 @@ public final class Cli {
             }
         }
 
+        SchematronValidator schValidator = null;
+        if (schPath != null) {
+            if (!Files.isRegularFile(schPath)) {
+                err.println("Schematron file not found: " + schPath);
+                return EXIT_USAGE_OR_IO;
+            }
+            try {
+                schValidator = new SchematronValidator(schPath);
+            } catch (Exception e) {
+                err.println("cannot load Schematron file " + schPath + ": " + e.getMessage());
+                return EXIT_USAGE_OR_IO;
+            }
+        }
+
         TerminologyChecker txChecker = null;
         if (terminologyPath != null) {
             if (!Files.isRegularFile(terminologyPath)) {
@@ -193,7 +214,7 @@ public final class Cli {
         Severity threshold = failOn;
         List<DocumentReport> reports = new ArrayList<>(files.size());
         for (Path file : files) {
-            DocumentReport report = auditFile(parser, file, xsdValidator, txChecker);
+            DocumentReport report = auditFile(parser, file, xsdValidator, schValidator, txChecker);
             reports.add(report);
             printReport(report, threshold, out);
         }
@@ -317,12 +338,19 @@ public final class Cli {
     }
 
     private static DocumentReport auditFile(
-            CdaXmlParser parser, Path file, XsdValidator xsdValidator, TerminologyChecker txChecker) {
+            CdaXmlParser parser, Path file, XsdValidator xsdValidator,
+            SchematronValidator schValidator, TerminologyChecker txChecker) {
         String label = file.toString().replace('\\', '/');
         try {
             ParsedDocument parsed = parser.parse(file);
-            List<Finding> xsdFindings = xsdValidator != null ? xsdValidator.validate(file) : List.of();
-            return CdaAuditor.audit(label, parsed, txChecker, xsdFindings);
+            var extraFindings = new ArrayList<Finding>();
+            if (xsdValidator != null) {
+                extraFindings.addAll(xsdValidator.validate(file));
+            }
+            if (schValidator != null) {
+                extraFindings.addAll(schValidator.validate(file));
+            }
+            return CdaAuditor.audit(label, parsed, txChecker, extraFindings);
         } catch (CdaParseException e) {
             return CdaAuditor.parseFailure(label, e.getMessage(), e.line());
         } catch (IOException e) {

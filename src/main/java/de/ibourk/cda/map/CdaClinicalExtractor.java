@@ -807,8 +807,17 @@ public final class CdaClinicalExtractor {
                 if (ref == null && val != null) {
                     ref = referenceOf(firstChild(val, "originalText"));
                 }
+                boolean negated = "true".equalsIgnoreCase(attr(obs, "negationInd"));
+                var obsUnmapped = new ArrayList<String>();
+                for (Element child : directChildElements(obs)) {
+                    String n = child.getLocalName();
+                    if (!Set.of("templateId", "id", "code", "text", "statusCode", "value").contains(n)) {
+                        obsUnmapped.add(n);
+                    }
+                }
                 if ((condCode != null && condCode.isUsable()) || ref != null) {
-                    conditions.add(new CcdExtract.FamilyConditionData(condCode, ref));
+                    conditions.add(new CcdExtract.FamilyConditionData(
+                            xpathOf(obs), negated, condCode, ref, List.copyOf(obsUnmapped)));
                 }
             }
 
@@ -849,13 +858,23 @@ public final class CdaClinicalExtractor {
             if (ref == null && codeEl != null) {
                 ref = referenceOf(firstChild(codeEl, "originalText"));
             }
+            boolean negated = "true".equalsIgnoreCase(attr(act, "negationInd"));
+            var unmapped = new ArrayList<String>();
+            for (Element child : directChildElements(act)) {
+                String n = child.getLocalName();
+                if (!Set.of("templateId", "id", "code", "text", "statusCode").contains(n)) {
+                    unmapped.add(n);
+                }
+            }
             list.add(new CcdExtract.CarePlanActivityData(
                     idStringOf(firstChild(act, "id")),
                     xpathOf(act),
                     attr(act, "moodCode"),
                     statusCodeOf(act),
+                    negated,
                     code,
-                    ref));
+                    ref,
+                    List.copyOf(unmapped)));
         }
         return List.copyOf(list);
     }

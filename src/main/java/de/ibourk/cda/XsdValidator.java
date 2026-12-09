@@ -40,6 +40,11 @@ public final class XsdValidator {
         } catch (SAXException ignored) {
             // Best-effort property hardening on validator instance.
         }
+        try {
+            validator.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        } catch (SAXException ignored) {
+            // Not all JAXP Validator implementations expose Xerces features directly.
+        }
         validator.setErrorHandler(new ErrorHandler() {
             @Override
             public void warning(SAXParseException e) {

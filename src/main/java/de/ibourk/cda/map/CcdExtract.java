@@ -186,7 +186,12 @@ public record CcdExtract(
             List<String> unmappedSubElements) {
     }
 
-    public record FamilyConditionData(CodingData code, String narrativeRef) {
+    public record FamilyConditionData(
+            String xpath,
+            boolean negated,
+            CodingData code,
+            String narrativeRef,
+            List<String> unmappedSubElements) {
     }
 
     public record FamilyHistoryData(
@@ -203,7 +208,9 @@ public record CcdExtract(
             String xpath,
             String moodCode,
             String statusCode,
+            boolean negated,
             CodingData code,
-            String narrativeRef) {
+            String narrativeRef,
+            List<String> unmappedSubElements) {
     }
 }

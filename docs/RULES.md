@@ -128,6 +128,20 @@ score = max(0, 100 - 15 * errors - 5 * warnings)
 - **What it checks:** Only active when `--xsd <schema.xsd>` is passed. Validates the document against the user-supplied XML Schema (for example a locally licensed CDA R2, C-CDA SDTC, or ELGA XSD) with `FEATURE_SECURE_PROCESSING` enabled and remote schema fetching blocked.
 - **Spec basis:** W3C XML Schema 1.0 / user-supplied CDA XSD.
 
+## CDA-S001
+
+- **Name:** `SchematronError`
+- **Severity:** `error`
+- **What it checks:** Only active when `--schematron <rules.sch>` is passed. Evaluates ISO Schematron `<rule context="..."><assert>` / `<report>` constraints with `role="error"` (or default role) using hardened JDK XPath.
+- **Spec basis:** ISO/IEC 19757-3 (Schematron) XPath constraints.
+
+## CDA-S002
+
+- **Name:** `SchematronWarning`
+- **Severity:** `warning`
+- **What it checks:** Only active when `--schematron <rules.sch>` is passed. Evaluates ISO Schematron constraints marked with `role="warning"` / `warn` / `info` / `should`.
+- **Spec basis:** ISO/IEC 19757-3 (Schematron) advisory constraints.
+
 ## CDA-P001
 
 - **Name:** `InvalidCdaInput`

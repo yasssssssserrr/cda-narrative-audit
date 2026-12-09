@@ -278,6 +278,7 @@ public final class CdaToFhirMapper {
 
             var cond = new LinkedHashMap<String, Object>();
             cond.put("resourceType", "Condition");
+            putSourceIdentifier(cond, prob.elementId());
             cond.put("clinicalStatus", codingConcept(
                     "http://terminology.hl7.org/CodeSystem/condition-clinical", clinicalStatus, null));
             cond.put("verificationStatus", codingConcept(
@@ -339,6 +340,7 @@ public final class CdaToFhirMapper {
 
             var res = new LinkedHashMap<String, Object>();
             res.put("resourceType", "AllergyIntolerance");
+            putSourceIdentifier(res, allergy.elementId());
             res.put("clinicalStatus", codingConcept(
                     "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical", clinicalStatus, null));
             res.put("verificationStatus", codingConcept(
@@ -420,6 +422,7 @@ public final class CdaToFhirMapper {
 
             var res = new LinkedHashMap<String, Object>();
             res.put("resourceType", "MedicationStatement");
+            putSourceIdentifier(res, med.elementId());
             res.put("status", med.negated() ? "not-taken" : mapMedStatus(med.statusCode()));
             res.put("medicationCodeableConcept", hasCode
                     ? toCodeableConcept(med.productCode(), fallbackText)
@@ -490,6 +493,7 @@ public final class CdaToFhirMapper {
 
             var res = new LinkedHashMap<String, Object>();
             res.put("resourceType", "Immunization");
+            putSourceIdentifier(res, imm.elementId());
             res.put("status", imm.negated() ? "not-done" : "completed");
             res.put("vaccineCode", hasCode
                     ? toCodeableConcept(imm.vaccineCode(), fallbackText)
@@ -569,6 +573,7 @@ public final class CdaToFhirMapper {
 
             var res = new LinkedHashMap<String, Object>();
             res.put("resourceType", "Observation");
+            putSourceIdentifier(res, obs.elementId());
             res.put("status", mapObsStatus(obs.statusCode()));
             res.put("category", List.of(codingConcept(
                     "http://terminology.hl7.org/CodeSystem/observation-category", categoryCode, categoryDisplay)));
@@ -648,6 +653,7 @@ public final class CdaToFhirMapper {
 
             var res = new LinkedHashMap<String, Object>();
             res.put("resourceType", "Procedure");
+            putSourceIdentifier(res, proc.elementId());
             res.put("status", proc.negated() ? "not-done" : mapProcStatus(proc.statusCode()));
             res.put("code", hasCode
                     ? toCodeableConcept(proc.code(), narrativeText)
@@ -733,6 +739,7 @@ public final class CdaToFhirMapper {
 
             var res = new LinkedHashMap<String, Object>();
             res.put("resourceType", "Encounter");
+            putSourceIdentifier(res, enc.elementId());
             res.put("status", mapEncounterStatus(enc.statusCode()));
             res.put("class", Map.of(
                     "system", "http://terminology.hl7.org/CodeSystem/v3-ActCode",
@@ -761,6 +768,9 @@ public final class CdaToFhirMapper {
             addEntry(entries, fullUrl, "Encounter", res, resourceCounts);
             provenanceTargets.add(Map.of("reference", fullUrl));
             mapped.add(new LossReport.MappedItem(enc.xpath(), "Encounter entry", "Encounter", fullUrl));
+            unmapped.add(new LossReport.UnmappedItem(
+                    enc.xpath() + "/class", "Encounter.class",
+                    "CDA <encounter> has no class attribute; Encounter.class defaulted to AMB (ambulatory)"));
 
             for (String sub : enc.unmappedSubElements()) {
                 unmapped.add(new LossReport.UnmappedItem(
@@ -792,6 +802,7 @@ public final class CdaToFhirMapper {
 
             var res = new LinkedHashMap<String, Object>();
             res.put("resourceType", "FamilyMemberHistory");
+            putSourceIdentifier(res, fh.elementId());
             res.put("status", "completed");
             res.put("patient", Map.of("reference", patientFullUrl));
             if (fh.relationshipCode() != null && fh.relationshipCode().isUsable()) {
@@ -804,12 +815,22 @@ public final class CdaToFhirMapper {
             if (!fh.conditions().isEmpty()) {
                 var conds = new ArrayList<Map<String, Object>>();
                 for (CcdExtract.FamilyConditionData fc : fh.conditions()) {
+                    if (fc.negated()) {
+                        unmapped.add(new LossReport.UnmappedItem(
+                                fc.xpath(), "Family History observation (negated)",
+                                "Negated family history observation (negationInd='true') omitted to avoid false-positive FamilyMemberHistory.condition"));
+                        continue;
+                    }
                     String txt = resolveNarrative(ccd, fc.narrativeRef());
                     boolean hasCode = fc.code() != null && fc.code().isUsable();
                     if (hasCode || (txt != null && !txt.isBlank())) {
                         conds.add(Map.of("code", hasCode
                                 ? toCodeableConcept(fc.code(), txt)
                                 : Map.of("text", txt)));
+                    }
+                    for (String sub : fc.unmappedSubElements()) {
+                        unmapped.add(new LossReport.UnmappedItem(
+                                fc.xpath() + "/" + sub, sub, "Sub-element not mapped onto FamilyMemberHistory.condition"));
                     }
                 }
                 if (!conds.isEmpty()) {
@@ -860,8 +881,12 @@ public final class CdaToFhirMapper {
             }
             var detail = new LinkedHashMap<String, Object>();
             detail.put("code", hasCode ? toCodeableConcept(act.code(), txt) : Map.of("text", txt));
-            detail.put("status", mapCarePlanActivityStatus(act.statusCode(), act.moodCode()));
+            detail.put("status", act.negated() ? "cancelled" : mapCarePlanActivityStatus(act.statusCode(), act.moodCode()));
             activities.add(Map.of("detail", detail));
+            for (String sub : act.unmappedSubElements()) {
+                unmapped.add(new LossReport.UnmappedItem(
+                        act.xpath() + "/" + sub, sub, "Sub-element not mapped onto CarePlan.activity"));
+            }
         }
         if (activities.isEmpty()) {
             return;
@@ -869,6 +894,14 @@ public final class CdaToFhirMapper {
         String fullUrl = uniqueUrn(usedUrns, docKey, "CarePlan", section.xpath());
         var res = new LinkedHashMap<String, Object>();
         res.put("resourceType", "CarePlan");
+        var actIds = section.carePlanActivities().stream()
+                .map(CcdExtract.CarePlanActivityData::elementId)
+                .map(CdaToFhirMapper::toSourceIdentifier)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        if (!actIds.isEmpty()) {
+            res.put("identifier", actIds);
+        }
         res.put("status", "active");
         res.put("intent", "plan");
         if (section.title() != null && !section.title().isBlank()) {
@@ -1013,6 +1046,23 @@ public final class CdaToFhirMapper {
         }
     }
 
+    private static void putSourceIdentifier(Map<String, Object> resource, String elementId) {
+        Map<String, Object> id = toSourceIdentifier(elementId);
+        if (id != null) {
+            resource.put("identifier", List.of(id));
+        }
+    }
+
+    private static Map<String, Object> toSourceIdentifier(String elementId) {
+        if (elementId == null || elementId.isBlank()) {
+            return null;
+        }
+        int sep = elementId.indexOf('^');
+        String root = sep >= 0 ? elementId.substring(0, sep) : elementId;
+        String ext = sep >= 0 ? elementId.substring(sep + 1) : null;
+        return toFhirIdentifier(root, ext);
+    }
+
     private static String identifierKey(CcdExtract.IdentifierData id) {
         if (id.root() != null && id.extension() != null) {
             return id.root() + "^" + id.extension();
@@ -1037,9 +1087,14 @@ public final class CdaToFhirMapper {
             if (UUID_PATTERN.matcher(root).matches()) {
                 id.put("system", "urn:ietf:rfc:3986");
                 id.put("value", "urn:uuid:" + root.toLowerCase(Locale.ROOT));
-            } else {
+            } else if (OID_PATTERN.matcher(root).matches()) {
                 id.put("system", "urn:ietf:rfc:3986");
-                id.put("value", OID_PATTERN.matcher(root).matches() ? "urn:oid:" + root : root);
+                id.put("value", "urn:oid:" + root);
+            } else if (root.contains(":")) {
+                id.put("system", "urn:ietf:rfc:3986");
+                id.put("value", root);
+            } else {
+                id.put("value", root);
             }
         } else {
             id.put("value", extension);

@@ -19,7 +19,7 @@ jobs:
       - run: ./mvnw -B verify
       - name: Smoke-test packaged CLI jar (audit + map)
         run: |
-          java -jar target/cda-narrative-audit-1.0.0.jar audit samples/synthetic/clean-cda.xml samples/synthetic/elga-eimpfpass-synthetic.xml --html target/clean-audit.html --sarif target/clean-audit.sarif
+          java -jar target/cda-narrative-audit-1.0.0.jar audit samples/synthetic/clean-cda.xml --schematron samples/schematron/cda-r2-core.sch --html target/clean-audit.html --sarif target/clean-audit.sarif
           java -jar target/cda-narrative-audit-1.0.0.jar map samples/corpus/hl7-ccda-r21-ccd.xml --out target/ccd-bundle.json --loss-report target/ccd-loss.json --loss-markdown target/ccd-loss.md --loss-html target/ccd-loss.html
           java -jar target/cda-narrative-audit-1.0.0.jar map samples/synthetic/elga-eimpfpass-synthetic.xml --out target/elga-bundle.json --loss-report target/elga-loss.json
       - name: Upload sample HTML, SARIF, and FHIR Bundle artifacts

@@ -39,6 +39,8 @@ Full specification citations and edge cases are documented in [docs/RULES.md](do
 | [CDA-T003](docs/RULES.md#cda-t003) | `warning` | `@displayName` differs from preferred term in configured terminology source | Opt-in terminology validation |
 | [CDA-T004](docs/RULES.md#cda-t004) | `info` | Code system unavailable / not checked by configured terminology source | Explicit transparency rule |
 | [CDA-X001](docs/RULES.md#cda-x001) | `error` | Structural violation reported by user-supplied `--xsd <schema.xsd>` | W3C XSD 1.0 (opt-in) |
+| [CDA-S001](docs/RULES.md#cda-s001) | `error` | Schematron `role="error"` assertion/report failure (`--schematron <rules.sch>`) | ISO Schematron (opt-in) |
+| [CDA-S002](docs/RULES.md#cda-s002) | `warning` | Schematron `role="warning"` assertion/report failure (`--schematron <rules.sch>`) | ISO Schematron (opt-in) |
 | [CDA-P001](docs/RULES.md#cda-p001) | `error` | Malformed XML, disallowed DTD/XXE, file > 10 MiB, or non-CDA root | CDA R2 §4.2; OWASP XXE Prevention |
 
 ### Score formula
@@ -77,6 +79,7 @@ java -jar target/cda-narrative-audit-1.0.0.jar audit samples/synthetic \
 | `--markdown <file>` | Write Markdown summary table and collapsible findings list (HTML-escaped) |
 | `--html <file>` | Write a self-contained, zero-CDN interactive HTML audit report with severity filters (HTML-escaped) |
 | `--xsd <schema.xsd>` | Optional: validate against a locally stored CDA R2 / C-CDA / ELGA XML Schema (`CDA-X001`) |
+| `--schematron <rules.sch>` | Optional: validate against ISO Schematron rules (e.g. `samples/schematron/cda-r2-core.sch`; `CDA-S001`/`CDA-S002`) |
 | `--terminology <codes.json>` | Optional: validate code existence & `@displayName` offline against a local JSON dictionary (`CDA-T002`–`T004`) |
 | `--tx-server <url>` | Optional (also `CDA_TX_SERVER`, off by default): validate codes against a FHIR R4 `CodeSystem/$validate-code` server |
 | `--fail-on error\|warning` | Minimum severity that triggers exit code `1` (default: `error`) |
@@ -216,7 +219,7 @@ Exit codes for `map`: `0` mapped cleanly, `1` invalid/disallowed/non-CDA input, 
 ./mvnw -B verify
 ```
 
-Runs 39 JUnit 5 tests covering every audit rule (`CDA-N001`–`CDA-N010`, `CDA-T001`–`CDA-T004`, `CDA-X001`, `CDA-P001`), XXE and DTD bombs, a >10 MiB file, non-CDA inputs, a 5,000-entry multi-megabyte streaming benchmark, opt-in XSD validation, local JSON and stub FHIR `$validate-code` terminology validation, CLI exit codes, HTML/Markdown XSS escaping, SARIF 2.1.0 validation against the bundled OASIS JSON Schema (`sarif-schema-2.1.0.json`), regression checks on six CC0-1.0 public CDA documents plus synthetic ELGA/C-CDA baselines, and offline **HAPI FHIR R4 (`FhirInstanceValidator`)** validation of mapped transaction Bundles across all 11 clinical sections (0 validation errors on both CC0 CCD documents, the synthetic Austrian ELGA immunization document, and the synthetic CCD). JaCoCo enforces >= 80% line coverage in `verify` (measured: 89.7% line coverage, 68.9% branch coverage).
+Runs 40 JUnit 5 tests covering every audit rule (`CDA-N001`–`CDA-N010`, `CDA-T001`–`CDA-T004`, `CDA-X001`, `CDA-S001`–`CDA-S002`, `CDA-P001`), XXE and DTD bombs, a >10 MiB file, non-CDA inputs, a 5,000-entry multi-megabyte streaming benchmark, opt-in XSD and ISO Schematron validation (`samples/schematron/cda-r2-core.sch`), local JSON and stub FHIR `$validate-code` terminology validation, CLI exit codes, HTML/Markdown XSS escaping, SARIF 2.1.0 validation against the bundled OASIS JSON Schema (`sarif-schema-2.1.0.json`), regression checks on six CC0-1.0 public CDA documents plus synthetic ELGA/C-CDA baselines, and offline **HAPI FHIR R4 (`FhirInstanceValidator`)** validation of mapped transaction Bundles across all 11 clinical sections (with source entry IDs preserved in `resource.identifier`). Also verified manually by running `--tx-server https://tx.fhir.org/r4` against `samples/synthetic/clean-cda.xml` (exited `0`, catching `CDA-T003` display-name differences on LOINC `34133-9` and `11450-4` while validating SNOMED CT and `v3-Confidentiality`). JaCoCo enforces >= 80% line coverage in `verify`.
 
 Corpus provenance and licenses are documented in [docs/CORPUS.md](docs/CORPUS.md).
 

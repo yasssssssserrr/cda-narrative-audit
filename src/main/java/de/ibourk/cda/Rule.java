@@ -35,6 +35,10 @@ public enum Rule {
             "Code system could not be checked by the configured terminology source"),
     CDA_X001("CDA-X001", Severity.ERROR, "XsdValidationError",
             "Document failed XML Schema (XSD) validation"),
+    CDA_S001("CDA-S001", Severity.ERROR, "SchematronError",
+            "Document failed a Schematron assertion or report constraint"),
+    CDA_S002("CDA-S002", Severity.WARNING, "SchematronWarning",
+            "Document triggered a Schematron warning constraint"),
     CDA_P001("CDA-P001", Severity.ERROR, "InvalidCdaInput",
             "Input could not be parsed as a valid HL7 CDA document");
 

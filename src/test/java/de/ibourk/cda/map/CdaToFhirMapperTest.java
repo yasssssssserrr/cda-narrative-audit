@@ -192,7 +192,7 @@ class CdaToFhirMapperTest {
                           <statusCode code="completed"/>
                           <entryRelationship typeCode="SUBJ">
                             <observation classCode="OBS" moodCode="EVN">
-                              <id root="1.2.3" extension="prob-1"/>
+                              <id root="2.16.840.1.113883.19.5.1" extension="prob-1"/>
                               <text><reference value="#p1"/></text>
                               <effectiveTime><low value="20200101"/><high value="20240601"/></effectiveTime>
                               <value xsi:type="CD" code="195967001" codeSystem="2.16.840.1.113883.6.96" displayName="Asthma"/>
@@ -202,7 +202,7 @@ class CdaToFhirMapperTest {
                       </entry>
                       <entry>
                         <observation classCode="OBS" moodCode="EVN">
-                          <id root="1.2.3" extension="prob-null"/>
+                          <id root="2.16.840.1.113883.19.5.1" extension="prob-null"/>
                           <value xsi:type="CD" nullFlavor="UNK"/>
                         </observation>
                       </entry>
@@ -213,7 +213,7 @@ class CdaToFhirMapperTest {
                       <text><content ID="a1">Penicillin allergy</content></text>
                       <entry>
                         <observation classCode="OBS" moodCode="EVN">
-                          <id root="1.2.3" extension="alg-1"/>
+                          <id root="2.16.840.1.113883.19.5.1" extension="alg-1"/>
                           <statusCode code="active"/>
                           <text><reference value="#a1"/></text>
                           <value xsi:type="CD" code="416098002" codeSystem="2.16.840.1.113883.6.96" displayName="Drug allergy"/>
@@ -240,7 +240,7 @@ class CdaToFhirMapperTest {
                       <text><content ID="m1">Amlodipine 5mg daily</content></text>
                       <entry>
                         <substanceAdministration classCode="SBADM" moodCode="EVN">
-                          <id root="1.2.3" extension="med-1"/>
+                          <id root="2.16.840.1.113883.19.5.1" extension="med-1"/>
                           <text><reference value="#m1"/></text>
                           <statusCode code="active"/>
                           <effectiveTime><low value="20230101"/></effectiveTime>
@@ -250,6 +250,52 @@ class CdaToFhirMapperTest {
                             <code code="197361" codeSystem="2.16.840.1.113883.6.88" displayName="Amlodipine 5 MG Oral Tablet"/>
                           </manufacturedMaterial></manufacturedProduct></consumable>
                         </substanceAdministration>
+                      </entry>
+                    </section></component>
+                    <component><section>
+                      <code code="46240-8" codeSystem="2.16.840.1.113883.6.1" displayName="Encounters"/>
+                      <title>Encounters</title>
+                      <text><content ID="e1">Office visit</content></text>
+                      <entry>
+                        <encounter classCode="ENC" moodCode="EVN">
+                          <id root="2.16.840.1.113883.19.5.1" extension="enc-1"/>
+                          <code code="99213" codeSystem="2.16.840.1.113883.6.12" displayName="Outpatient visit"/>
+                          <text><reference value="#e1"/></text>
+                          <statusCode code="completed"/>
+                          <effectiveTime value="20250110"/>
+                        </encounter>
+                      </entry>
+                    </section></component>
+                    <component><section>
+                      <code code="10157-6" codeSystem="2.16.840.1.113883.6.1" displayName="Family history"/>
+                      <title>Family History</title>
+                      <text><paragraph>Father: MI; no diabetes</paragraph></text>
+                      <entry>
+                        <organizer classCode="BATTERY" moodCode="EVN">
+                          <id root="2.16.840.1.113883.19.5.1" extension="fam-1"/>
+                          <statusCode code="completed"/>
+                          <subject><relatedSubject classCode="PRS">
+                            <code code="FTH" codeSystem="2.16.840.1.113883.5.111" displayName="Father"/>
+                          </relatedSubject></subject>
+                          <component><observation classCode="OBS" moodCode="EVN">
+                            <value xsi:type="CD" code="22298006" codeSystem="2.16.840.1.113883.6.96" displayName="Myocardial infarction"/>
+                          </observation></component>
+                          <component><observation classCode="OBS" moodCode="EVN" negationInd="true">
+                            <value xsi:type="CD" code="73211009" codeSystem="2.16.840.1.113883.6.96" displayName="Diabetes mellitus"/>
+                          </observation></component>
+                        </organizer>
+                      </entry>
+                    </section></component>
+                    <component><section>
+                      <code code="18776-5" codeSystem="2.16.840.1.113883.6.1" displayName="Plan of care"/>
+                      <title>Plan of Treatment</title>
+                      <text><paragraph>Follow-up</paragraph></text>
+                      <entry>
+                        <observation classCode="OBS" moodCode="INT" negationInd="true">
+                          <id root="2.16.840.1.113883.19.5.1" extension="cp-1"/>
+                          <code code="183652008" codeSystem="2.16.840.1.113883.6.96" displayName="Follow-up visit"/>
+                          <effectiveTime value="20261220"/>
+                        </observation>
                       </entry>
                     </section></component>
                     <component><section>
@@ -281,9 +327,26 @@ class CdaToFhirMapperTest {
         JsonNode med = findByType(bundle, "MedicationStatement");
         assertEquals("active", med.get("status").asText());
         assertEquals(5, med.get("dosage").get(0).get("doseAndRate").get(0).get("doseQuantity").get("value").asInt());
+        assertEquals("med-1", med.get("identifier").get(0).get("value").asText());
 
-        // Null-flavored problem observation & unmapped Advance Directives section & custodian header are in loss report.
+        // Source ID preserved on Encounter, FamilyMemberHistory, CarePlan; negated Family obs omitted; negated CarePlan cancelled.
+        JsonNode enc = findByType(bundle, "Encounter");
+        assertEquals("enc-1", enc.get("identifier").get(0).get("value").asText());
+
+        JsonNode fam = findByType(bundle, "FamilyMemberHistory");
+        assertEquals("fam-1", fam.get("identifier").get(0).get("value").asText());
+        assertEquals(1, fam.get("condition").size());
+        assertEquals("22298006", fam.get("condition").get(0).get("code").get("coding").get(0).get("code").asText());
+
+        JsonNode cp = findByType(bundle, "CarePlan");
+        assertEquals("cp-1", cp.get("identifier").get(0).get("value").asText());
+        assertEquals("cancelled", cp.get("activity").get(0).get("detail").get("status").asText());
+
+        // Null-flavored problem, negated family obs, Encounter.class default, CarePlan effectiveTime, Advance Directives, custodian in loss report.
         assertTrue(result.lossReport().unmapped().stream().anyMatch(u -> u.reason().contains("nullFlavor")));
+        assertTrue(result.lossReport().unmapped().stream().anyMatch(u -> u.reason().contains("Negated family history")));
+        assertTrue(result.lossReport().unmapped().stream().anyMatch(u -> u.cdaElement().equals("Encounter.class")));
+        assertTrue(result.lossReport().unmapped().stream().anyMatch(u -> u.cdaElement().equals("effectiveTime")));
         assertTrue(result.lossReport().unmapped().stream().anyMatch(u -> u.cdaElement().contains("Advance Directives")));
         assertTrue(result.lossReport().unmapped().stream().anyMatch(u -> u.cdaElement().equals("Header/custodian")));
         assertTrue(result.lossReport().toMarkdown().contains("This conversion is **lossy**"));
