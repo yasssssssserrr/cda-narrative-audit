@@ -147,6 +147,30 @@ class CdaToFhirMapperTest {
     }
 
     @Test
+    void mapsBroaderCcdaCorpusDocumentsAndValidatesWithHapiFhir() throws Exception {
+        var extractor = new CdaClinicalExtractor();
+        for (String path : List.of(
+                "samples/corpus/hl7-ccda-r21-care-plan.xml",
+                "samples/corpus/hl7-ccda-r21-history-and-physical.xml",
+                "samples/corpus/hl7-ccda-r21-transfer-summary.xml",
+                "samples/corpus/onc-cures-inpatient-ccd.xml")) {
+            CcdExtract ccd = extractor.extract(Path.of(path));
+            CdaToFhirMapper.MappingResult result = CdaToFhirMapper.map(path, ccd);
+            assertValidFhirR4(result.bundleJson());
+            assertEquals(1, result.lossReport().resourcesGenerated().get("Patient"), path);
+            assertEquals(1, result.lossReport().resourcesGenerated().get("Provenance"), path);
+        }
+
+        // Care Plan document-specific sections (Health Concerns, Goals, Interventions, Outcomes) are mapped and validated.
+        CcdExtract cp = extractor.extract(Path.of("samples/corpus/hl7-ccda-r21-care-plan.xml"));
+        LossReport cpLoss = CdaToFhirMapper.map("samples/corpus/hl7-ccda-r21-care-plan.xml", cp).lossReport();
+        assertTrue(cpLoss.resourcesGenerated().getOrDefault("Condition", 0) >= 1, "Health Concerns -> Condition");
+        assertTrue(cpLoss.resourcesGenerated().getOrDefault("Goal", 0) >= 1, "Goals -> Goal");
+        assertTrue(cpLoss.resourcesGenerated().getOrDefault("CarePlan", 0) >= 1, "Interventions -> CarePlan");
+        assertTrue(cpLoss.resourcesGenerated().getOrDefault("Observation", 0) >= 1, "Outcomes -> Observation");
+    }
+
+    @Test
     void mapsSyntheticCcdWithEdgeCasesAndValidatesWithHapiFhir() throws Exception {
         String xml = """
                 <?xml version="1.0" encoding="UTF-8"?>

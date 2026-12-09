@@ -79,7 +79,8 @@ public record CcdExtract(
             List<ProcedureData> procedures,
             List<EncounterData> encounters,
             List<FamilyHistoryData> familyHistories,
-            List<CarePlanActivityData> carePlanActivities) {
+            List<CarePlanActivityData> carePlanActivities,
+            List<GoalData> goals) {
     }
 
     public record ProblemData(
@@ -211,6 +212,25 @@ public record CcdExtract(
             boolean negated,
             CodingData code,
             String narrativeRef,
+            List<String> unmappedSubElements) {
+    }
+
+    public record GoalData(
+            String elementId,
+            String xpath,
+            String statusCode,
+            CodingData code,
+            String narrativeRef,
+            String targetDate,
+            String valueType,
+            String quantityValue,
+            String quantityUnit,
+            String rangeLowValue,
+            String rangeLowUnit,
+            String rangeHighValue,
+            String rangeHighUnit,
+            CodingData valueCode,
+            String valueString,
             List<String> unmappedSubElements) {
     }
 }

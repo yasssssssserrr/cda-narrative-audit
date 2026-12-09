@@ -94,6 +94,51 @@ class CorpusRegressionTest {
                 "CDA-N006", 9L,
                 "CDA-N007", 9L), referral.countsByRule());
         assertTrue(!referral.failsAt(Severity.ERROR));
+
+        DocumentReport inpatientCcd = auditFile("samples/corpus/onc-cures-inpatient-ccd.xml");
+        assertEquals(0L, inpatientCcd.errorCount());
+        assertEquals(30L, inpatientCcd.warningCount());
+        assertEquals(77L, inpatientCcd.infoCount());
+        assertEquals(Map.of(
+                "CDA-N005", 34L,
+                "CDA-N006", 43L,
+                "CDA-N007", 26L,
+                "CDA-N009", 3L,
+                "CDA-T001", 1L), inpatientCcd.countsByRule());
+    }
+
+    @Test
+    void hl7CcdaR21CarePlanHistoryPhysicalAndTransferSummaryExpectedFindings() throws Exception {
+        DocumentReport carePlan = auditFile("samples/corpus/hl7-ccda-r21-care-plan.xml");
+        assertEquals(0L, carePlan.errorCount());
+        assertEquals(3L, carePlan.warningCount());
+        assertEquals(19L, carePlan.infoCount());
+        assertEquals(Map.of(
+                "CDA-N006", 19L,
+                "CDA-N007", 2L,
+                "CDA-T001", 1L), carePlan.countsByRule());
+
+        DocumentReport hp = auditFile("samples/corpus/hl7-ccda-r21-history-and-physical.xml");
+        assertEquals(0L, hp.errorCount());
+        assertEquals(16L, hp.warningCount());
+        assertEquals(15L, hp.infoCount());
+        assertEquals(Map.of(
+                "CDA-N005", 3L,
+                "CDA-N006", 12L,
+                "CDA-N007", 10L,
+                "CDA-N009", 6L), hp.countsByRule());
+
+        DocumentReport transfer = auditFile("samples/corpus/hl7-ccda-r21-transfer-summary.xml");
+        assertEquals(12L, transfer.errorCount());
+        assertEquals(20L, transfer.warningCount());
+        assertEquals(91L, transfer.infoCount());
+        assertEquals(Map.of(
+                "CDA-N001", 12L,
+                "CDA-N005", 25L,
+                "CDA-N006", 66L,
+                "CDA-N007", 19L,
+                "CDA-T001", 1L), transfer.countsByRule());
+        assertEquals(0, transfer.score());
     }
 
     @Test

@@ -98,7 +98,7 @@ public final class CdaToFhirMapper {
         // 2. Sections
         for (CcdExtract.SectionData section : ccd.sections()) {
             switch (section.loincCode()) {
-                case CdaClinicalExtractor.LOINC_PROBLEMS -> mapProblems(
+                case CdaClinicalExtractor.LOINC_PROBLEMS, CdaClinicalExtractor.LOINC_HEALTH_CONCERNS -> mapProblems(
                         docKey, ccd, section, patientFullUrl, usedUrns, entries, provenanceTargets,
                         resourceCounts, mapped, unmapped);
                 case CdaClinicalExtractor.LOINC_ALLERGIES -> mapAllergies(
@@ -116,6 +116,9 @@ public final class CdaToFhirMapper {
                 case CdaClinicalExtractor.LOINC_RESULTS -> mapObservations(
                         docKey, ccd, section, patientFullUrl, "laboratory", "Laboratory", usedUrns,
                         entries, provenanceTargets, resourceCounts, mapped, unmapped);
+                case CdaClinicalExtractor.LOINC_HEALTH_STATUS_OUTCOMES -> mapObservations(
+                        docKey, ccd, section, patientFullUrl, "exam", "Exam", usedUrns,
+                        entries, provenanceTargets, resourceCounts, mapped, unmapped);
                 case CdaClinicalExtractor.LOINC_PROCEDURES -> mapProcedures(
                         docKey, ccd, section, patientFullUrl, usedUrns, entries, provenanceTargets,
                         resourceCounts, mapped, unmapped);
@@ -128,7 +131,10 @@ public final class CdaToFhirMapper {
                 case CdaClinicalExtractor.LOINC_FAMILY_HISTORY -> mapFamilyHistories(
                         docKey, ccd, section, patientFullUrl, usedUrns, entries, provenanceTargets,
                         resourceCounts, mapped, unmapped);
-                case CdaClinicalExtractor.LOINC_CARE_PLAN -> mapCarePlan(
+                case CdaClinicalExtractor.LOINC_CARE_PLAN, CdaClinicalExtractor.LOINC_INTERVENTIONS -> mapCarePlan(
+                        docKey, ccd, section, patientFullUrl, usedUrns, entries, provenanceTargets,
+                        resourceCounts, mapped, unmapped);
+                case CdaClinicalExtractor.LOINC_GOALS -> mapGoals(
                         docKey, ccd, section, patientFullUrl, usedUrns, entries, provenanceTargets,
                         resourceCounts, mapped, unmapped);
                 default -> {
@@ -138,7 +144,7 @@ public final class CdaToFhirMapper {
                     unmapped.add(new LossReport.UnmappedItem(
                             section.xpath(),
                             label,
-                            "Section not in mapped clinical summary scope (11 core sections supported); "
+                            "Section not in mapped clinical summary scope (15 core sections supported); "
                                     + section.entryCount() + " entry element(s) skipped"));
                 }
             }
@@ -860,14 +866,17 @@ public final class CdaToFhirMapper {
             Map<String, Integer> resourceCounts,
             List<LossReport.MappedItem> mapped,
             List<LossReport.UnmappedItem> unmapped) {
+        String sectionLabel = CdaClinicalExtractor.LOINC_INTERVENTIONS.equals(section.loincCode())
+                ? "Interventions section"
+                : "Plan of Treatment section";
         if (patientFullUrl == null) {
             unmapped.add(new LossReport.UnmappedItem(
-                    section.xpath(), "Plan of Treatment section", "Skipped because CarePlan.subject requires a Patient"));
+                    section.xpath(), sectionLabel, "Skipped because CarePlan.subject requires a Patient"));
             return;
         }
         if (section.carePlanActivities().isEmpty()) {
             unmapped.add(new LossReport.UnmappedItem(
-                    section.xpath(), "Plan of Treatment section", "Section has no structured activities; CarePlan skipped"));
+                    section.xpath(), sectionLabel, "Section has no structured activities; CarePlan skipped"));
             return;
         }
         var activities = new ArrayList<Map<String, Object>>();
@@ -912,7 +921,118 @@ public final class CdaToFhirMapper {
 
         addEntry(entries, fullUrl, "CarePlan", res, resourceCounts);
         provenanceTargets.add(Map.of("reference", fullUrl));
-        mapped.add(new LossReport.MappedItem(section.xpath(), "Plan of Treatment section", "CarePlan", fullUrl));
+        mapped.add(new LossReport.MappedItem(section.xpath(), sectionLabel, "CarePlan", fullUrl));
+    }
+
+    private static void mapGoals(
+            String docKey,
+            CcdExtract ccd,
+            CcdExtract.SectionData section,
+            String patientFullUrl,
+            Set<String> usedUrns,
+            List<Map<String, Object>> entries,
+            List<Map<String, Object>> provenanceTargets,
+            Map<String, Integer> resourceCounts,
+            List<LossReport.MappedItem> mapped,
+            List<LossReport.UnmappedItem> unmapped) {
+        if (patientFullUrl == null) {
+            unmapped.add(new LossReport.UnmappedItem(
+                    section.xpath(), "Goals section", "Skipped because Goal.subject requires a Patient"));
+            return;
+        }
+        for (CcdExtract.GoalData g : section.goals()) {
+            String txt = resolveNarrative(ccd, g.narrativeRef());
+            boolean hasCode = g.code() != null && g.code().isUsable();
+            if (!hasCode && (txt == null || txt.isBlank())) {
+                unmapped.add(new LossReport.UnmappedItem(
+                        g.xpath(), "Goal observation", "Goal lacks usable code and narrative text; skipped"));
+                continue;
+            }
+            String key = g.elementId() != null ? g.elementId() : g.xpath();
+            String fullUrl = uniqueUrn(usedUrns, docKey, "Goal", key);
+
+            var res = new LinkedHashMap<String, Object>();
+            res.put("resourceType", "Goal");
+            putSourceIdentifier(res, g.elementId());
+            res.put("lifecycleStatus", mapGoalLifecycleStatus(g.statusCode()));
+            res.put("description", hasCode ? toCodeableConcept(g.code(), txt) : Map.of("text", txt));
+            res.put("subject", Map.of("reference", patientFullUrl));
+
+            var target = new LinkedHashMap<String, Object>();
+            if (hasCode) {
+                target.put("measure", toCodeableConcept(g.code(), null));
+            }
+            if (g.quantityValue() != null) {
+                Map<String, Object> q = toQuantity(g.quantityValue(), g.quantityUnit(), g.xpath(), unmapped);
+                if (q != null) {
+                    target.put("detailQuantity", q);
+                }
+            } else if (g.rangeLowValue() != null || g.rangeHighValue() != null) {
+                var range = new LinkedHashMap<String, Object>();
+                if (g.rangeLowValue() != null) {
+                    Map<String, Object> low = toQuantity(g.rangeLowValue(), g.rangeLowUnit(), g.xpath(), unmapped);
+                    if (low != null) {
+                        range.put("low", low);
+                    }
+                }
+                if (g.rangeHighValue() != null) {
+                    Map<String, Object> high = toQuantity(g.rangeHighValue(), g.rangeHighUnit(), g.xpath(), unmapped);
+                    if (high != null) {
+                        range.put("high", high);
+                    }
+                }
+                if (!range.isEmpty()) {
+                    target.put("detailRange", range);
+                }
+            } else if (g.valueCode() != null && g.valueCode().isUsable()) {
+                target.put("detailCodeableConcept", toCodeableConcept(g.valueCode(), null));
+            } else if (g.valueString() != null && !g.valueString().isBlank()) {
+                target.put("detailString", g.valueString());
+            }
+            String dueDate = toFhirDate(g.targetDate());
+            if (dueDate != null) {
+                target.put("dueDate", dueDate);
+            }
+            if (target.size() > (hasCode ? 1 : 0)) {
+                res.put("target", List.of(target));
+            }
+
+            addEntry(entries, fullUrl, "Goal", res, resourceCounts);
+            provenanceTargets.add(Map.of("reference", fullUrl));
+            mapped.add(new LossReport.MappedItem(g.xpath(), "Goal observation", "Goal", fullUrl));
+
+            for (String sub : g.unmappedSubElements()) {
+                unmapped.add(new LossReport.UnmappedItem(
+                        g.xpath() + "/" + sub, sub, "Sub-element not mapped onto Goal"));
+            }
+        }
+    }
+
+    private static Map<String, Object> toQuantity(
+            String rawValue, String unit, String xpath, List<LossReport.UnmappedItem> unmapped) {
+        try {
+            var q = new LinkedHashMap<String, Object>();
+            q.put("value", new BigDecimal(rawValue));
+            if (unit != null && !unit.isBlank()) {
+                q.put("unit", unit);
+            }
+            return q;
+        } catch (NumberFormatException e) {
+            unmapped.add(new LossReport.UnmappedItem(xpath, "value", "Non-numeric quantity '" + rawValue + "' skipped"));
+            return null;
+        }
+    }
+
+    private static String mapGoalLifecycleStatus(String cdaStatus) {
+        if (cdaStatus == null) {
+            return "active";
+        }
+        return switch (cdaStatus.toLowerCase(Locale.ROOT)) {
+            case "completed" -> "completed";
+            case "aborted", "cancelled" -> "cancelled";
+            case "suspended", "held" -> "on-hold";
+            default -> "active";
+        };
     }
 
     private static String mapEncounterStatus(String cdaStatus) {
