@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic Austrian ELGA-style immunization CDA R2 document (fictional data only). -->
+<ClinicalDocument xmlns="urn:hl7-org:v3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <realmCode code="AT"/>
+  <typeId root="2.16.840.1.113883.1.3" extension="POCD_HD000040"/>
+  <templateId root="1.2.40.0.34.6.1.1.0.1"/>
+  <templateId root="1.2.40.0.34.7.19"/>
+  <id root="1.2.40.0.34.99.9999" extension="synthetic-elga-impf-001"/>
+  <code code="11369-6" codeSystem="2.16.840.1.113883.6.1" codeSystemName="LOINC" displayName="History of Immunization Narrative"/>
+  <title>Synthetischer Impfstatus (ELGA-Stil)</title>
+  <effectiveTime value="20261209100000+0100"/>
+  <confidentialityCode code="N" codeSystem="2.16.840.1.113883.5.25" displayName="Normal"/>
+  <languageCode code="de-AT"/>
+  <recordTarget>
+    <patientRole>
+      <id root="1.2.40.0.10.1.4.3.1" extension="0000010180"/>
+      <patient>
+        <name>
+          <given>Max</given>
+          <family>Mustermann</family>
+        </name>
+        <administrativeGenderCode code="M" codeSystem="2.16.840.1.113883.5.1" displayName="Male"/>
+        <birthTime value="19800101"/>
+      </patient>
+    </patientRole>
+  </recordTarget>
+  <component>
+    <structuredBody>
+      <component>
+        <section>
+          <templateId root="1.2.40.0.34.6.1.1.2.1"/>
+          <code code="11369-6" codeSystem="2.16.840.1.113883.6.1" codeSystemName="LOINC" displayName="History of Immunization Narrative"/>
+          <title>Impfungen</title>
+          <text>
+            <table>
+              <thead>
+                <tr>
+                  <th>Impfstoff</th>
+                  <th>Datum</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr ID="impf-1">
+                  <td ID="impf-1-stoff">FSME-Impfung (synthetisch)</td>
+                  <td>09.12.2026</td>
+                </tr>
+              </tbody>
+            </table>
+          </text>
+          <entry typeCode="DRIV">
+            <substanceAdministration classCode="SBADM" moodCode="EVN" negationInd="false">
+              <text><reference value="#impf-1"/></text>
+              <statusCode code="completed"/>
+              <effectiveTime value="20261209"/>
+              <consumable>
+                <manufacturedProduct classCode="MANU">
+                  <manufacturedMaterial>
+                    <code code="J07BA01" codeSystem="2.16.840.1.113883.6.73" codeSystemName="ATC" displayName="Encephalitis, tick borne, inactivated, whole virus">
+                      <originalText><reference value="#impf-1-stoff"/></originalText>
+                    </code>
+                  </manufacturedMaterial>
+                </manufacturedProduct>
+              </consumable>
+            </substanceAdministration>
+          </entry>
+        </section>
+      </component>
+    </structuredBody>
+  </component>
+</ClinicalDocument>
