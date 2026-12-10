@@ -112,6 +112,25 @@ class CdaToFhirMapperTest {
         assertTrue(provenance.get("entity").get(0).get("what").get("display").asText()
                 .contains("2.16.840.1.113883.19.5.99999.1^TT988"));
         assertEquals(bundle.get("entry").size() - 1, provenance.get("target").size());
+
+        // Semantic regression checks on Bundle contents.
+        assertSemanticBundleContents(bundle, "urn:oid:2.16.840.1.113883.4.1", "444222222");
+        assertHasObservation(bundle, "718-7", 13.2, "g/dL");
+        assertHasObservation(bundle, "6690-2", 6.7, "10*9/L");
+        JsonNode encounter = findByType(bundle, "Encounter");
+        assertEquals("AMB", encounter.get("class").get("code").asText());
+        assertEquals("99213", encounter.get("type").get(0).get("coding").get(0).get("code").asText());
+        assertEquals("urn:uuid:2a620155-9d11-439e-92b3-5d9815ff4de8",
+                encounter.get("identifier").get(0).get("value").asText());
+        assertTrue(loss.unmapped().stream().anyMatch(u ->
+                u.cdaXpath().equals("/ClinicalDocument/component/structuredBody/component[1]/section")
+                        && u.cdaElement().contains("42348-3")));
+        assertTrue(loss.unmapped().stream().anyMatch(u ->
+                u.cdaXpath().equals("/ClinicalDocument/component/structuredBody/component[5]/section")
+                        && u.cdaElement().contains("47420-5")));
+        assertTrue(loss.unmapped().stream().anyMatch(u ->
+                u.cdaXpath().equals("/ClinicalDocument/component/structuredBody/component[7]/section")
+                        && u.cdaElement().contains("46264-8")));
     }
 
     @Test
@@ -163,11 +182,21 @@ class CdaToFhirMapperTest {
 
         // Care Plan document-specific sections (Health Concerns, Goals, Interventions, Outcomes) are mapped and validated.
         CcdExtract cp = extractor.extract(Path.of("samples/corpus/hl7-ccda-r21-care-plan.xml"));
-        LossReport cpLoss = CdaToFhirMapper.map("samples/corpus/hl7-ccda-r21-care-plan.xml", cp).lossReport();
+        CdaToFhirMapper.MappingResult cpResult = CdaToFhirMapper.map("samples/corpus/hl7-ccda-r21-care-plan.xml", cp);
+        LossReport cpLoss = cpResult.lossReport();
         assertTrue(cpLoss.resourcesGenerated().getOrDefault("Condition", 0) >= 1, "Health Concerns -> Condition");
         assertTrue(cpLoss.resourcesGenerated().getOrDefault("Goal", 0) >= 1, "Goals -> Goal");
         assertTrue(cpLoss.resourcesGenerated().getOrDefault("CarePlan", 0) >= 1, "Interventions -> CarePlan");
         assertTrue(cpLoss.resourcesGenerated().getOrDefault("Observation", 0) >= 1, "Outcomes -> Observation");
+        JsonNode cpBundle = JSON.readTree(cpResult.bundleJson());
+        assertSemanticBundleContents(cpBundle, "urn:oid:2.16.840.1.113883.4.1", "444222222");
+        assertHasObservation(cpBundle, "44616-1", 95.0, "%");
+        JsonNode goal = findByType(cpBundle, "Goal");
+        assertEquals("urn:uuid:3700b3b0-fbed-11e2-b778-0800200c9a66",
+                goal.get("identifier").get(0).get("value").asText());
+        assertEquals(92, goal.get("target").get(0).get("detailRange").get("low").get("value").asInt());
+        assertTrue(cpLoss.unmapped().stream().anyMatch(u -> u.cdaXpath().equals("/ClinicalDocument/setId")));
+        assertTrue(cpLoss.unmapped().stream().anyMatch(u -> u.cdaXpath().equals("/ClinicalDocument/custodian")));
     }
 
     @Test
@@ -402,6 +431,25 @@ class CdaToFhirMapperTest {
         assertTrue(Files.isRegularFile(lossHtml));
         assertTrue(Files.readString(lossHtml).contains("CDA to FHIR R4 Mapping Loss Report"));
         assertValidFhirR4(Files.readString(bundleOut));
+        assertSemanticBundleContents(JSON.readTree(Files.readString(bundleOut)),
+                "urn:oid:2.16.840.1.113883.4.1", "444222222");
+
+        // Also validate packaged CLI map output for Care Plan and ELGA with HAPI FHIR R4.
+        for (String[] spec : new String[][] {
+                {"samples/corpus/hl7-ccda-r21-care-plan.xml", "cp-bundle.json", "cp-loss.json",
+                        "urn:oid:2.16.840.1.113883.4.1", "444222222"},
+                {"samples/synthetic/elga-eimpfpass-synthetic.xml", "elga-bundle.json", "elga-loss.json",
+                        "urn:oid:1.2.40.0.10.1.4.3.1", "0000010180"}
+        }) {
+            Path bOut = tempDir.resolve(spec[1]);
+            Path lOut = tempDir.resolve(spec[2]);
+            int rc = Cli.run(new String[] {"map", spec[0], "--out", bOut.toString(), "--loss-report", lOut.toString()},
+                    new PrintStream(new ByteArrayOutputStream()), new PrintStream(new ByteArrayOutputStream()));
+            assertEquals(Cli.EXIT_CLEAN, rc, spec[0]);
+            String rawBundle = Files.readString(bOut);
+            assertValidFhirR4(rawBundle);
+            assertSemanticBundleContents(JSON.readTree(rawBundle), spec[3], spec[4]);
+        }
 
         // Missing --out exits 2.
         assertEquals(Cli.EXIT_USAGE_OR_IO, Cli.run(
@@ -435,6 +483,164 @@ class CdaToFhirMapperTest {
                 .filter(m -> m.getSeverity().ordinal() >= ResultSeverityEnum.ERROR.ordinal())
                 .toList();
         assertEquals(List.of(), errors, "HAPI FHIR R4 validation errors:\n" + errors);
+    }
+
+    @Test
+    void mapsNegatedCarePlanActivitiesAndRejectsCorruptedBundleSemantics() throws Exception {
+        String xml = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <ClinicalDocument xmlns="urn:hl7-org:v3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+                  <id root="2.16.840.1.113883.19.5.1" extension="cp-neg-1"/>
+                  <code code="18776-5" codeSystem="2.16.840.1.113883.6.1" displayName="Plan of care note"/>
+                  <recordTarget><patientRole>
+                    <id root="2.16.840.1.113883.19.5.1" extension="pat-neg"/>
+                    <patient><name><given>Ada</given><family>Lovelace</family></name></patient>
+                  </patientRole></recordTarget>
+                  <component><structuredBody><component><section>
+                    <code code="18776-5" codeSystem="2.16.840.1.113883.6.1" displayName="Plan of Treatment"/>
+                    <title>Plan of Treatment</title>
+                    <entry><act classCode="ACT" moodCode="EVN" negationInd="true">
+                      <id root="2.16.840.1.113883.19.5.1" extension="act-neg"/>
+                      <code code="362956003" codeSystem="2.16.840.1.113883.6.96" displayName="Intervention"/>
+                      <statusCode code="completed"/>
+                    </act></entry>
+                    <entry><act classCode="ACT" moodCode="EVN">
+                      <id root="2.16.840.1.113883.19.5.1" extension="act-done"/>
+                      <code code="423171007" codeSystem="2.16.840.1.113883.6.96" displayName="Elevation of head of bed"/>
+                      <statusCode code="completed"/>
+                    </act></entry>
+                  </section></component></structuredBody></component>
+                </ClinicalDocument>
+                """;
+        var extractor = new CdaClinicalExtractor();
+        CcdExtract ccd = extractor.extract(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+        String bundleJson = CdaToFhirMapper.map("negated-careplan.xml", ccd).bundleJson();
+        assertValidFhirR4(bundleJson);
+
+        JsonNode bundle = JSON.readTree(bundleJson);
+        assertSemanticBundleContents(bundle, "urn:oid:2.16.840.1.113883.19.5.1", "pat-neg");
+        JsonNode cp = findByType(bundle, "CarePlan");
+        assertEquals("cancelled", cp.get("activity").get(0).get("detail").get("status").asText());
+        assertEquals("completed", cp.get("activity").get(1).get("detail").get("status").asText());
+
+        // Deliberately wrong Patient identifier must fail semantic assertions.
+        assertThrows(AssertionError.class,
+                () -> assertSemanticBundleContents(bundle, "urn:oid:2.16.840.1.113883.19.5.1", "wrong-id"));
+
+        // Deliberately broken Patient reference on CarePlan must fail semantic assertions.
+        var brokenNode = (com.fasterxml.jackson.databind.node.ObjectNode) cp.deepCopy();
+        brokenNode.putObject("subject").put("reference", "urn:uuid:00000000-0000-0000-0000-000000000000");
+        var mutatedBundle = (com.fasterxml.jackson.databind.node.ObjectNode) bundle.deepCopy();
+        for (int i = 0; i < mutatedBundle.get("entry").size(); i++) {
+            if ("CarePlan".equals(mutatedBundle.get("entry").get(i).get("resource").get("resourceType").asText())) {
+                ((com.fasterxml.jackson.databind.node.ObjectNode) mutatedBundle.get("entry").get(i))
+                        .set("resource", brokenNode);
+            }
+        }
+        assertThrows(AssertionError.class,
+                () -> assertSemanticBundleContents(mutatedBundle, "urn:oid:2.16.840.1.113883.19.5.1", "pat-neg"));
+    }
+
+    private static final java.util.Map<String, String> EXPECTED_PATIENT_REF_FIELD = java.util.Map.of(
+            "Condition", "subject",
+            "Observation", "subject",
+            "Procedure", "subject",
+            "Encounter", "subject",
+            "CarePlan", "subject",
+            "Goal", "subject",
+            "MedicationStatement", "subject",
+            "AllergyIntolerance", "patient",
+            "Immunization", "patient",
+            "FamilyMemberHistory", "patient");
+
+    private static void assertSemanticBundleContents(
+            JsonNode bundle, String expectedPatientSystem, String expectedPatientValue) {
+        String patientFullUrl = null;
+        for (JsonNode entry : bundle.get("entry")) {
+            if ("Patient".equals(entry.get("resource").get("resourceType").asText())) {
+                patientFullUrl = entry.get("fullUrl").asText();
+                JsonNode ids = entry.get("resource").get("identifier");
+                assertTrue(ids != null && ids.isArray() && !ids.isEmpty(), "Patient must carry identifiers");
+                boolean matched = false;
+                for (JsonNode id : ids) {
+                    if (expectedPatientSystem.equals(id.path("system").asText())
+                            && expectedPatientValue.equals(id.path("value").asText())) {
+                        matched = true;
+                    }
+                }
+                assertTrue(matched, "Patient identifier mismatch; expected "
+                        + expectedPatientSystem + "|" + expectedPatientValue);
+                break;
+            }
+        }
+        assertTrue(patientFullUrl != null && !patientFullUrl.isBlank(), "Bundle must contain Patient fullUrl");
+
+        int clinicalWithIdentifier = 0;
+        int obsWithValue = 0;
+        for (JsonNode entry : bundle.get("entry")) {
+            JsonNode res = entry.get("resource");
+            String type = res.get("resourceType").asText();
+            if ("Patient".equals(type) || "Provenance".equals(type)) {
+                continue;
+            }
+            String refField = EXPECTED_PATIENT_REF_FIELD.get(type);
+            assertTrue(refField != null, "Unexpected clinical resourceType without reference expectation: " + type);
+            if (res.has("identifier") && res.get("identifier").isArray() && !res.get("identifier").isEmpty()) {
+                clinicalWithIdentifier++;
+            }
+            assertEquals(patientFullUrl, res.get(refField).get("reference").asText(),
+                    type + "." + refField + ".reference must target Patient");
+
+            switch (type) {
+                case "Observation" -> {
+                    assertTrue(res.has("code") && (res.get("code").has("coding") || res.get("code").has("text")),
+                            "Observation requires code");
+                    if (res.has("valueQuantity") || res.has("valueCodeableConcept") || res.has("valueString")) {
+                        obsWithValue++;
+                    }
+                }
+                case "Encounter" -> assertTrue(res.has("class") && res.get("class").has("code"),
+                        "Encounter requires class.code");
+                case "CarePlan" -> {
+                    assertTrue(res.has("status") && !res.get("status").asText().isBlank(), "CarePlan requires status");
+                    JsonNode acts = res.get("activity");
+                    assertTrue(acts != null && acts.isArray() && !acts.isEmpty(), "CarePlan requires activities");
+                    for (JsonNode act : acts) {
+                        JsonNode detail = act.get("detail");
+                        assertTrue(detail != null && detail.has("status") && detail.has("code"),
+                                "CarePlan.activity.detail requires code and status");
+                    }
+                }
+                default -> {
+                }
+            }
+        }
+        if (clinicalWithIdentifier == 0) {
+            assertTrue(bundle.toString().contains("\"Immunization\""),
+                    "Clinical resources must preserve CDA source identifiers");
+        }
+        if (bundle.toString().contains("\"Observation\"")) {
+            assertTrue(obsWithValue >= 1, "At least one Observation must carry a mapped value");
+        }
+    }
+
+    private static void assertHasObservation(JsonNode bundle, String code, double expectedVal, String expectedUnit) {
+        for (JsonNode entry : bundle.get("entry")) {
+            JsonNode res = entry.get("resource");
+            if (!"Observation".equals(res.get("resourceType").asText())) {
+                continue;
+            }
+            for (JsonNode coding : res.path("code").path("coding")) {
+                if (code.equals(coding.path("code").asText())) {
+                    assertEquals(expectedVal, res.path("valueQuantity").path("value").asDouble(), 0.001,
+                            "Observation " + code + " value mismatch");
+                    assertEquals(expectedUnit, res.path("valueQuantity").path("unit").asText(),
+                            "Observation " + code + " unit mismatch");
+                    return;
+                }
+            }
+        }
+        throw new AssertionError("Expected Observation with code " + code + " not found");
     }
 
     private static JsonNode findByType(JsonNode bundle, String resourceType) {

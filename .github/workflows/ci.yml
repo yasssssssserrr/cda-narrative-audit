@@ -20,8 +20,120 @@ jobs:
       - name: Smoke-test packaged CLI jar (audit + map)
         run: |
           java -jar target/cda-narrative-audit-1.0.0.jar audit samples/synthetic/clean-cda.xml --schematron samples/schematron/cda-r2-core.sch --html target/clean-audit.html --sarif target/clean-audit.sarif
+          # broken-cda.xml is a fixed synthetic baseline with 3 errors (CDA-N001, CDA-N002, CDA-N004)
+          # and 2 warnings (CDA-N007, CDA-N008), so --fail-on error deterministically exits 1 with score 45.
+          set +e
+          java -jar target/cda-narrative-audit-1.0.0.jar audit samples/synthetic/broken-cda.xml --fail-on error --json target/broken-audit.json
+          broken_rc=$?
+          set -e
+          test "$broken_rc" -eq 1
           java -jar target/cda-narrative-audit-1.0.0.jar map samples/corpus/hl7-ccda-r21-ccd.xml --out target/ccd-bundle.json --loss-report target/ccd-loss.json --loss-markdown target/ccd-loss.md --loss-html target/ccd-loss.html
+          java -jar target/cda-narrative-audit-1.0.0.jar map samples/corpus/hl7-ccda-r21-care-plan.xml --out target/careplan-bundle.json --loss-report target/careplan-loss.json
           java -jar target/cda-narrative-audit-1.0.0.jar map samples/synthetic/elga-eimpfpass-synthetic.xml --out target/elga-bundle.json --loss-report target/elga-loss.json
+      - name: Verify packaged CLI outputs (audit, LossReport, FHIR Bundle semantics)
+        run: |
+          python3 - <<'EOF'
+          import json
+          from pathlib import Path
+
+          sarif = json.loads(Path("target/clean-audit.sarif").read_text())
+          assert sarif["version"] == "2.1.0", sarif.get("version")
+          assert sarif["runs"][0]["results"] == [], "clean-cda.xml must produce 0 SARIF results"
+
+          # Score formula: max(0, 100 - 15*errors - 5*warnings) = max(0, 100 - 45 - 10) = 45.
+          broken = json.loads(Path("target/broken-audit.json").read_text())
+          doc = broken["documents"][0]
+          assert doc["score"] == 45, doc
+          assert doc["summary"]["errors"] == 3 and doc["summary"]["warnings"] == 2, doc["summary"]
+
+          PATIENT_REF_FIELD = {
+              "Condition": "subject",
+              "Observation": "subject",
+              "Procedure": "subject",
+              "Encounter": "subject",
+              "CarePlan": "subject",
+              "Goal": "subject",
+              "MedicationStatement": "subject",
+              "AllergyIntolerance": "patient",
+              "Immunization": "patient",
+              "FamilyMemberHistory": "patient",
+          }
+
+          def verify_bundle(path, exp_pat_sys, exp_pat_val, require_types):
+              b = json.loads(Path(path).read_text())
+              assert b["resourceType"] == "Bundle" and b["type"] == "transaction", path
+              entries = b["entry"]
+              patients = [e for e in entries if e["resource"]["resourceType"] == "Patient"]
+              assert len(patients) == 1, f"{path}: expected 1 Patient"
+              pat_url = patients[0]["fullUrl"]
+              pat_ids = patients[0]["resource"].get("identifier", [])
+              assert any(i.get("system") == exp_pat_sys and i.get("value") == exp_pat_val for i in pat_ids), f"{path}: Patient identifier mismatch"
+
+              seen_types = set()
+              id_count = 0
+              for e in entries:
+                  r = e["resource"]
+                  rt = r["resourceType"]
+                  seen_types.add(rt)
+                  if rt in ("Patient", "Provenance"):
+                      continue
+                  assert rt in PATIENT_REF_FIELD, f"{path}: unexpected resourceType {rt}"
+                  ref_key = PATIENT_REF_FIELD[rt]
+                  assert r[ref_key]["reference"] == pat_url, f"{path}: {rt}.{ref_key} mismatch"
+                  if r.get("identifier"):
+                      id_count += 1
+                  if rt == "Encounter":
+                      assert r.get("class", {}).get("code"), f"{path}: Encounter missing class.code"
+                  elif rt == "CarePlan":
+                      assert r.get("status"), f"{path}: CarePlan missing status"
+                      assert r.get("activity"), f"{path}: CarePlan missing activity"
+                      for act in r["activity"]:
+                          d = act.get("detail", {})
+                          assert d.get("status") and d.get("code"), f"{path}: CarePlan activity missing code/status"
+              for req in require_types:
+                  assert req in seen_types, f"{path}: missing {req}"
+              return b, id_count
+
+          def assert_obs(bundle, code, val, unit):
+              for e in bundle["entry"]:
+                  r = e["resource"]
+                  if r["resourceType"] == "Observation":
+                      if any(c.get("code") == code for c in r.get("code", {}).get("coding", [])):
+                          assert r["valueQuantity"]["value"] == val and r["valueQuantity"]["unit"] == unit, r
+                          return
+              raise AssertionError(f"Missing Observation {code}")
+
+          ccd_b, ccd_ids = verify_bundle("target/ccd-bundle.json", "urn:oid:2.16.840.1.113883.4.1", "444222222", {"Patient", "Condition", "Observation", "Encounter", "CarePlan", "Provenance"})
+          assert ccd_ids >= 10
+          assert_obs(ccd_b, "718-7", 13.2, "g/dL")
+          assert_obs(ccd_b, "6690-2", 6.7, "10*9/L")
+          enc = next(e["resource"] for e in ccd_b["entry"] if e["resource"]["resourceType"] == "Encounter")
+          assert enc["class"]["code"] == "AMB" and enc["type"][0]["coding"][0]["code"] == "99213"
+          assert enc["identifier"][0]["value"] == "urn:uuid:2a620155-9d11-439e-92b3-5d9815ff4de8"
+
+          cp_b, cp_ids = verify_bundle("target/careplan-bundle.json", "urn:oid:2.16.840.1.113883.4.1", "444222222", {"Patient", "Condition", "Goal", "CarePlan", "Observation", "Provenance"})
+          assert cp_ids >= 5
+          assert_obs(cp_b, "44616-1", 95, "%")
+          goal = next(e["resource"] for e in cp_b["entry"] if e["resource"]["resourceType"] == "Goal")
+          assert goal["identifier"][0]["value"] == "urn:uuid:3700b3b0-fbed-11e2-b778-0800200c9a66"
+          assert goal["target"][0]["detailRange"]["low"]["value"] == 92
+
+          elga_b, _ = verify_bundle("target/elga-bundle.json", "urn:oid:1.2.40.0.10.1.4.3.1", "0000010180", {"Patient", "Immunization", "Provenance"})
+          imm = next(e["resource"] for e in elga_b["entry"] if e["resource"]["resourceType"] == "Immunization")
+          assert imm["vaccineCode"]["coding"][0]["code"] == "J07BA01" and imm["occurrenceDateTime"] == "2026-12-09"
+
+          ccd_loss = json.loads(Path("target/ccd-loss.json").read_text())
+          assert ccd_loss["summary"]["lossless"] is False
+          ccd_unmapped = {(u["cdaXpath"], u["cdaElement"]) for u in ccd_loss["unmapped"]}
+          assert any(xp == "/ClinicalDocument/component/structuredBody/component[1]/section" and "42348-3" in el for xp, el in ccd_unmapped)
+          assert any(xp == "/ClinicalDocument/component/structuredBody/component[5]/section" and "47420-5" in el for xp, el in ccd_unmapped)
+          assert any(xp == "/ClinicalDocument/component/structuredBody/component[7]/section" and "46264-8" in el for xp, el in ccd_unmapped)
+
+          cp_loss = json.loads(Path("target/careplan-loss.json").read_text())
+          assert cp_loss["summary"]["lossless"] is False
+          cp_xpaths = {u["cdaXpath"] for u in cp_loss["unmapped"]}
+          assert "/ClinicalDocument/setId" in cp_xpaths and "/ClinicalDocument/custodian" in cp_xpaths
+          EOF
       - name: Upload sample HTML, SARIF, and FHIR Bundle artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -29,10 +141,14 @@ jobs:
           path: |
             target/clean-audit.html
             target/clean-audit.sarif
+            target/broken-audit.json
             target/ccd-bundle.json
             target/ccd-loss.json
             target/ccd-loss.md
             target/ccd-loss.html
+            target/careplan-bundle.json
+            target/careplan-loss.json
             target/elga-bundle.json
+            target/elga-loss.json
             target/site/jacoco
           retention-days: 14
