@@ -44,7 +44,8 @@ jobs:
           broken = json.loads(Path("target/broken-audit.json").read_text())
           doc = broken["documents"][0]
           assert doc["score"] == 45, doc
-          assert doc["summary"]["errors"] == 3 and doc["summary"]["warnings"] == 2, doc["summary"]
+          assert doc["countsBySeverity"]["error"] == 3 and doc["countsBySeverity"]["warning"] == 2, doc["countsBySeverity"]
+          assert broken["summary"]["errors"] == 3 and broken["summary"]["warnings"] == 2, broken["summary"]
 
           PATIENT_REF_FIELD = {
               "Condition": "subject",
